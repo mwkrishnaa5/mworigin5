@@ -210,10 +210,8 @@ def test_package_photos_and_invoice_are_visible_to_customer(client):
     assert tracked.json()["order"]["package_photos"] == uploaded.json()["package_photos"]
 
     public_invoice = client.get(f"/api/v1/public/orders/{order['public_token']}/invoice")
-    assert public_invoice.status_code == 200
-    assert "text/html" in public_invoice.headers["content-type"]
-    assert order["number"] in public_invoice.text
-    assert product["name"] in public_invoice.text
+    assert public_invoice.status_code == 422
+    assert "available after" in public_invoice.text.lower()
 
     seller_invoice = client.get(f"/api/v1/seller/orders/{order['id']}/invoice", headers=seller_headers)
     assert seller_invoice.status_code == 200
@@ -225,6 +223,60 @@ def test_package_photos_and_invoice_are_visible_to_customer(client):
     )
     assert removed.status_code == 200
     assert removed.json()["package_photos"] == []
+
+
+
+def test_seller_generated_upi_payment_link_and_paid_invoice(client):
+    _, seller_headers, product = setup_shop(client, slug="shop-payment-link", stock=5)
+    configured = client.patch(
+        "/api/v1/seller/website",
+        json={"upi_id": "shopowner@upi"},
+        headers=seller_headers,
+    )
+    assert configured.status_code == 200, configured.text
+
+    placed = client.post(
+        "/api/v1/public/sites/shop-payment-link/orders",
+        json=order_payload(product["id"], quantity=1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+
+    link = client.post(
+        f"/api/v1/seller/orders/{order['id']}/payment-link",
+        headers=seller_headers,
+    )
+    assert link.status_code == 200, link.text
+    assert link.json()["url"] == f"/site/shop-payment-link/order/{order['public_token']}"
+    assert link.json()["payment_method"] == "upi"
+
+    public_order = client.get(f"/api/v1/public/orders/{order['public_token']}")
+    assert public_order.status_code == 200
+    assert public_order.json()["order"]["payment_method"] == "upi"
+    assert public_order.json()["order"]["payment_status"] == "pending"
+
+    premature_invoice = client.get(f"/api/v1/public/orders/{order['public_token']}/invoice")
+    assert premature_invoice.status_code == 422
+
+    submitted = client.post(
+        f"/api/v1/public/orders/{order['public_token']}/payment-reference",
+        json={"reference": "PHONEPE-UTR-123456"},
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["order"]["payment_status"] == "verification_pending"
+
+    confirmed = client.post(
+        f"/api/v1/seller/orders/{order['id']}/payment-confirm",
+        headers=seller_headers,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["payment_status"] == "paid"
+
+    invoice = client.get(f"/api/v1/public/orders/{order['public_token']}/invoice")
+    assert invoice.status_code == 200
+    assert order["number"] in invoice.text
+    assert "Paid" in invoice.text
 
 
 def test_checkout_requires_seller_to_enable_orders(client):
