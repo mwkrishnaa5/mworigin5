@@ -306,6 +306,76 @@ def _public_product(product: Product, variant: ProductVariant | None = None) -> 
     }
 
 
+
+@seller_router.get("/racks/{rack_id}/items")
+def list_rack_items(rack_id: str, seller: CurrentSeller, db: Session = Depends(get_db)):
+    rack = _rack_owned(db, seller.id, rack_id)
+    rows = (
+        db.query(ShopRackItem, Product, ProductVariant)
+        .join(Product, Product.id == ShopRackItem.product_id)
+        .outerjoin(ProductVariant, ProductVariant.id == ShopRackItem.product_variant_id)
+        .filter(ShopRackItem.rack_id == rack.id, ShopRackItem.active.is_(True))
+        .order_by(ShopRackItem.sort_order, Product.name)
+        .all()
+    )
+    return [
+        {
+            "id": item.id,
+            "product_id": product.id,
+            "product_name": product.name,
+            "product_variant_id": variant.id if variant else None,
+            "variant_name": variant.name if variant else "",
+            "sort_order": item.sort_order,
+        }
+        for item, product, variant in rows
+    ]
+
+
+@seller_router.post("/racks/{rack_id}/rotate-qr")
+def rotate_rack_qr(
+    rack_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    rack = _rack_owned(db, seller.id, rack_id)
+    raw_token = _token()
+    rack.public_token_hash = _token_hash(raw_token)
+    audit.record(db, user, "shop_rack.qr_rotated", "shop_rack", rack.id)
+    db.commit()
+    return {
+        "rack_id": rack.id,
+        "qr_path": f"/qr/racks/{raw_token}",
+        "qr_svg_data_uri": _qr_data_uri(f"/qr/racks/{raw_token}"),
+    }
+
+
+@seller_router.delete("/products/{product_id}/qr/{qr_id}", status_code=204)
+def revoke_product_qr(
+    product_id: str,
+    qr_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    identity = (
+        db.query(ProductQrIdentity)
+        .filter(
+            ProductQrIdentity.id == qr_id,
+            ProductQrIdentity.product_id == product_id,
+            ProductQrIdentity.seller_id == seller.id,
+            ProductQrIdentity.status == "active",
+        )
+        .first()
+    )
+    if not identity:
+        raise NotFound("Product QR code not found")
+    identity.status = "revoked"
+    audit.record(db, user, "product_qr.revoked", "product", product_id, {"qr_id": qr_id})
+    db.commit()
+    return None
+
+
 @public_router.get("/racks/{token}")
 def resolve_rack_qr(token: str, db: Session = Depends(get_db)):
     if len(token) < 32 or len(token) > 128:
