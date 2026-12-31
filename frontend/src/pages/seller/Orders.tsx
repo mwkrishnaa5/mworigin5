@@ -40,6 +40,10 @@ export default function SellerOrders() {
     })
   }, [selected])
 
+  useEffect(() => {
+    setPaymentShareUrl('')
+  }, [selectedId])
+
   async function save() {
     if (!selected) return
     setBusy(true)
