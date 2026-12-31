@@ -20,6 +20,7 @@ from app.api.v1 import (
     seller_core,
     seller_enquiries,
     seller_trust,
+    smart_qr_shop,
     seller_website,
     trust_public,
     uploads,
@@ -52,3 +53,6 @@ api_router.include_router(uploads.router)
 api_router.include_router(instagram_inbox.seller_router)
 api_router.include_router(instagram_inbox.public_router)
 api_router.include_router(ads.router)
+
+api_router.include_router(smart_qr_shop.seller_router)
+api_router.include_router(smart_qr_shop.public_router)
