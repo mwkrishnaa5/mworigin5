@@ -4,6 +4,7 @@ from app.api.v1 import (
     ads,
     admin,
     auth,
+    business_verification,
     commerce_public,
     collaboration,
     creator_social,
@@ -40,6 +41,8 @@ api_router.include_router(seller_commerce.router)
 api_router.include_router(seller_crm.router)
 api_router.include_router(seller_enquiries.router)
 api_router.include_router(seller_trust.router)
+api_router.include_router(business_verification.seller_router)
+api_router.include_router(business_verification.admin_router)
 api_router.include_router(seller_website.router)
 api_router.include_router(trust_public.router)
 api_router.include_router(developer.router)

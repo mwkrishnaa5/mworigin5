@@ -8,6 +8,7 @@ export interface User {
   phone: string
   role: Role
   account_type: AccountType
+  developer_enabled: boolean
   is_active: boolean
   created_at: string
 }
@@ -77,7 +78,7 @@ export interface Seller {
   id: string
   slug: string
   business_name: string
-  owner_name: string
+  owner_name?: string
   seller_type: string
   city: string
   state: string
@@ -156,11 +157,11 @@ export interface Product {
   moq: number
   unit: string
   stock_status: string
-  track_inventory: boolean
-  stock_quantity: number
+  track_inventory?: boolean
+  stock_quantity?: number
   city: string
-  gst_rate: number
-  hsn_code: string
+  gst_rate?: number
+  hsn_code?: string
   lead_time_days: number
   payment_terms: string
   sample_available: boolean
@@ -406,6 +407,8 @@ export interface AdAnalyticsRecord {
   impressions: number
   viewable_impressions: number
   clicks: number
+  unique_impression_sessions: number
+  unique_click_sessions: number
   enquiries: number
   referrals: number
   orders: number
@@ -414,6 +417,8 @@ export interface AdAnalyticsRecord {
   platform_recorded_orders: number
   unverified_orders: number
   ctr_percent: number
+  session_ctr_percent: number
+  unique_metrics_scope: string
   spend_paise: number
   cpc_paise: number | null
   cpm_paise: number | null
@@ -634,6 +639,26 @@ export interface AppListing {
   docs_url: string
   support_email: string
   is_builtin: boolean
+  execution_mode: 'native' | 'external'
+  created_at: string
+}
+
+export interface DeveloperTestStore {
+  id: string
+  app_id: string
+  name: string
+  status: 'active' | 'suspended'
+  fixture_data: Record<string, unknown>
+  created_at: string
+  updated_at: string
+  last_reset_at: string | null
+  suspended_at: string | null
+}
+
+export interface DeveloperTestStoreLog {
+  id: string
+  level: string
+  message: string
   created_at: string
 }
 
@@ -768,6 +793,71 @@ export interface VerificationRequest {
   reviewed_at: string | null
 }
 
+export interface BusinessVerificationApplication {
+  id: string
+  seller_id: string
+  seller_name: string
+  seller_status: string
+  status: string
+  legacy_status: string
+  business_type: string
+  registration_status: string
+  registration_identifier_type: string
+  registration_identifier: string
+  gstin: string
+  gst_lookup_status: string
+  gst_provider: string
+  gst_lookup_at: string | null
+  government_record: {
+    legal_name?: string
+    trade_name?: string
+    gstin?: string
+    status?: string
+    constitution?: string
+    registration_date?: string
+    principal_place_of_business?: string
+  }
+  seller_data: Record<string, string | boolean>
+  ownership_status: string
+  ownership_method: string
+  business_email_verified: boolean
+  business_phone_verified: boolean
+  account_contacts: {
+    email: string
+    email_verified: boolean
+    phone: string
+    phone_verified: boolean
+  }
+  documents: {
+    id: string
+    document_type: string
+    filename: string
+    content_type: string
+    size_bytes: number
+    scan_status: string
+    expires_at: string | null
+    uploaded_at: string
+    url: string
+  }[]
+  consents: {
+    consent_type: string
+    text_version: string
+    granted_at: string
+    revoked_at: string | null
+  }[]
+  history: {
+    event_type: string
+    from_status: string
+    to_status: string
+    reason: string
+    created_at: string
+  }[]
+  rejection_reason: string
+  submitted_at: string
+  created_at: string
+  updated_at: string
+}
+
 export interface Report {
   id: string
   reporter_user_id: string | null
@@ -854,6 +944,9 @@ export interface SellerWebsite {
   status: 'draft' | 'published' | 'unpublished'
   accept_orders: boolean
   require_login: boolean
+  accept_cod: boolean
+  upi_id: string
+  manual_payment_instructions: string
   show_reviews: boolean
   logo_path: string
   banner_path: string
@@ -879,8 +972,6 @@ export interface PublicWebsiteProduct {
   unit: string
   product_type: string
   stock_status: string
-  track_inventory: boolean
-  stock_quantity: number
   image_path: string
   category_name: string
   trust_id: string
@@ -919,8 +1010,6 @@ export interface SellerTrust {
   response_rate: number
   avg_response_minutes: number
   total_enquiries: number
-  open_reports: number
-  resolved_reports: number
   signals: string[]
   trust_ledger: SellerTrustBadge
 }
@@ -997,6 +1086,18 @@ export interface OrderEvent {
   created_at: string
 }
 
+export interface OrderComplaint {
+  id: string
+  order_id: string
+  category: 'damaged' | 'missing' | 'wrong_item' | 'not_received' | 'other' | string
+  description: string
+  status: 'open' | 'under_review' | 'resolved' | 'rejected' | string
+  resolution_note: string
+  evidence_urls: string[]
+  created_at: string
+  updated_at: string
+}
+
 export interface Order {
   id: string
   number: string
@@ -1006,8 +1107,10 @@ export interface Order {
   customer_user_id: string | null
   enquiry_id: string | null
   status: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled' | 'returned'
-  payment_status: 'pending' | 'paid' | 'cod_pending' | 'refunded' | 'failed'
-  payment_method: 'cod' | 'online' | 'external'
+  payment_status: 'pending' | 'paid' | 'cod_pending' | 'verification_pending' | 'refunded' | 'failed'
+  payment_method: 'cod' | 'upi' | 'manual' | 'online' | 'external'
+  payment_reference: string
+  payment_reference_submitted_at: string | null
   customer_name: string
   customer_email: string
   customer_phone: string
@@ -1042,6 +1145,7 @@ export interface Order {
   updated_at: string
   items: OrderItem[]
   events: OrderEvent[]
+  complaints: OrderComplaint[]
 }
 
 export interface ExternalCheckout {
@@ -1159,6 +1263,7 @@ export interface PublicCheckoutItem {
   quantity: number
   unit_price_paise: number
   image_path: string
+  moq: number
 }
 
 export interface PublicCheckout {
@@ -1207,6 +1312,8 @@ export interface PublicTrustRecord {
   status: 'pending' | 'verified' | 'failed' | 'revoked' | string
   title: string
   summary: string
+  evidence_source: string
+  evidence_label: string
   verified_at: string | null
   created_at: string
 }

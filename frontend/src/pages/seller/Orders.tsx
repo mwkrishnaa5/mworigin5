@@ -3,12 +3,10 @@ import { useSearchParams } from 'react-router-dom'
 import { ErrorNote, PageLoader, StatusBadge } from '../../components/ui'
 import { api, queryString } from '../../lib/api'
 import { formatDate, formatINR, titleCase } from '../../lib/format'
-import type { Order, Page, SellerWebsite } from '../../lib/types'
+import type { Order, OrderComplaint, Page, SellerWebsite } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
 
 const STATUSES = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled', 'returned']
-const PAYMENT_STATUSES = ['pending', 'paid', 'cod_pending', 'refunded', 'failed']
-
 export default function SellerOrders() {
   const [params] = useSearchParams()
   const [status, setStatus] = useState('')
@@ -23,7 +21,8 @@ export default function SellerOrders() {
   const { data, loading, error, reload } = useApi<Page<Order>>(path, [status, source, q, dateFrom, dateTo])
   const { data: selected, reload: reloadSelected } = useApi<Order>(selectedId ? `/seller/orders/${selectedId}` : null)
   const { data: website } = useApi<SellerWebsite | null>('/seller/website')
-  const [form, setForm] = useState({ status: '', payment_status: '', courier: '', tracking_number: '', tracking_url: '', internal_notes: '' })
+  const [form, setForm] = useState({ status: '', courier: '', tracking_number: '', tracking_url: '', internal_notes: '' })
+  const [complaintNotes, setComplaintNotes] = useState<Record<string, string>>({})
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -33,7 +32,6 @@ export default function SellerOrders() {
     if (!selected) return
     setForm({
       status: selected.status,
-      payment_status: selected.payment_status,
       courier: selected.courier,
       tracking_number: selected.tracking_number,
       tracking_url: selected.tracking_url,
@@ -62,11 +60,51 @@ export default function SellerOrders() {
     setBusy(true)
     setActionError('')
     try {
-      await api.patch(`/seller/orders/${selected.id}`, { status: next })
+      await api.patch(`/seller/orders/${selected.id}`, {
+        status: next,
+        ...(next === 'shipped' ? {
+          courier: form.courier,
+          tracking_number: form.tracking_number,
+          tracking_url: form.tracking_url,
+        } : {}),
+      })
       await Promise.all([reload(), reloadSelected()])
       setMessage(`Order marked ${next}.`)
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not update order')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmPayment() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      await api.post(`/seller/orders/${selected.id}/payment-confirm`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage('Payment confirmed after seller reconciliation.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not confirm payment')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function updateComplaint(complaint: OrderComplaint, status: string) {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      await api.patch(`/seller/orders/${selected.id}/complaints/${complaint.id}`, {
+        status,
+        resolution_note: complaintNotes[complaint.id] ?? complaint.resolution_note,
+      })
+      await reloadSelected()
+      setMessage('Complaint updated. The customer can see the response on the order page.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not update complaint')
     } finally {
       setBusy(false)
     }
@@ -109,7 +147,7 @@ export default function SellerOrders() {
       <div className="row-between mb-2">
         <div>
           <h1 style={{ marginBottom: 4 }}>Orders</h1>
-          <p className="muted">Orders placed on your MinuteWay website or handed off from an enquiry. The website admin page shows the same website orders.</p>
+          <p className="muted">Orders placed on your Mworigin website or handed off from an enquiry. The website admin page shows the same website orders.</p>
         </div>
         {website?.status === 'published' ? (
           <a className="btn btn-ghost" href={`/site/${website.slug}/admin`} target="_blank" rel="noreferrer">Website admin</a>
@@ -208,16 +246,70 @@ export default function SellerOrders() {
                   {STATUSES.map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
                 </select>
               </label>
-              <label className="small">Payment status
-                <select value={form.payment_status} onChange={(event) => setForm({ ...form, payment_status: event.target.value })}>
-                  {PAYMENT_STATUSES.map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
-                </select>
-              </label>
               <label className="small">Courier<input value={form.courier} onChange={(event) => setForm({ ...form, courier: event.target.value })} placeholder="Delhivery, India Post..." /></label>
               <label className="small">Tracking number<input value={form.tracking_number} onChange={(event) => setForm({ ...form, tracking_number: event.target.value })} /></label>
               <label className="small">Tracking URL<input value={form.tracking_url} onChange={(event) => setForm({ ...form, tracking_url: event.target.value })} placeholder="https://..." /></label>
               <label className="small">Internal notes<textarea rows={3} value={form.internal_notes} onChange={(event) => setForm({ ...form, internal_notes: event.target.value })} /></label>
               <button className="btn btn-primary" disabled={busy} onClick={() => void save()}>Save order</button>
+
+              <div className="card" style={{ boxShadow: 'none', background: '#f8fafc' }}>
+                <div className="row-between">
+                  <strong className="small">Payment</strong>
+                  <StatusBadge status={selected.payment_status} />
+                </div>
+                <div className="small muted">Method: {titleCase(selected.payment_method)}</div>
+                {selected.payment_reference ? (
+                  <div className="small mt-1">Buyer reference: <strong>{selected.payment_reference}</strong></div>
+                ) : null}
+                <p className="small muted">Confirm only after checking your own UPI/bank account or receiving COD. Mworigin does not verify or collect payment.</p>
+                {selected.payment_status !== 'paid' ? (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    disabled={busy || (selected.payment_method === 'cod' ? selected.status !== 'delivered' : !selected.payment_reference)}
+                    onClick={() => void confirmPayment()}
+                  >
+                    Confirm reconciled payment
+                  </button>
+                ) : null}
+              </div>
+
+              {selected.complaints?.length ? (
+                <div className="card" style={{ boxShadow: 'none', background: '#fffaf5' }}>
+                  <strong className="small">Customer complaints and evidence</strong>
+                  {selected.complaints.map((complaint) => (
+                    <div className="stack mt-1" key={complaint.id} style={{ gap: '0.35rem' }}>
+                      <div className="row-between small">
+                        <strong>{titleCase(complaint.category.replaceAll('_', ' '))}</strong>
+                        <StatusBadge status={complaint.status} />
+                      </div>
+                      <div className="small">{complaint.description}</div>
+                      {complaint.evidence_urls.map((url) => (
+                        <a className="link small" href={url} target="_blank" rel="noreferrer" key={url}>View private evidence</a>
+                      ))}
+                      {complaint.resolution_note ? <div className="small muted">Response: {complaint.resolution_note}</div> : null}
+                      <textarea
+                        rows={2}
+                        maxLength={2000}
+                        aria-label="Complaint response"
+                        placeholder="Response for the customer"
+                        value={complaintNotes[complaint.id] ?? complaint.resolution_note}
+                        onChange={(event) => setComplaintNotes({ ...complaintNotes, [complaint.id]: event.target.value })}
+                      />
+                      <select
+                        aria-label="Complaint status"
+                        value={complaint.status}
+                        onChange={(event) => void updateComplaint(complaint, event.target.value)}
+                        disabled={busy || complaint.status === 'resolved' || complaint.status === 'rejected'}
+                      >
+                        <option value="open">Open</option>
+                        <option value="under_review">Under review</option>
+                        <option value="resolved">Resolved</option>
+                        <option value="rejected">Rejected</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
 
               <div className="card" style={{ boxShadow: 'none', background: '#f8fafc' }}>
                 <div className="row-between">

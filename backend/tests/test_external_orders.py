@@ -205,6 +205,22 @@ def test_supplier_event_updates_referral_and_buyer_order_idempotently(client, db
     assert row["website_status"] == "published"
     assert row["website_mode"] == "external"
 
+    from app.models import TrustRecord
+
+    supplier_records = (
+        db.query(TrustRecord)
+        .filter(
+            TrustRecord.subject_type == "payment",
+            TrustRecord.subject_id == first_body["order_id"],
+            TrustRecord.event_type == "payment.supplier_reported",
+        )
+        .all()
+    )
+    assert len(supplier_records) == 1
+    assert supplier_records[0].status == "pending"
+    assert supplier_records[0].evidence["evidence_source"] == "supplier_reported"
+    assert supplier_records[0].evidence["independent_verification"] is False
+
 
 def test_supplier_event_rejects_bad_signature_and_other_supplier(client):
     _, headers, product, _ = make_seller_with_external_checkout(client)

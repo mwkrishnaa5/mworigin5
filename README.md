@@ -1,4 +1,4 @@
-# MinuteWay
+# Mworigin
 
 **Discover. Connect. Trust.**
 
@@ -6,12 +6,14 @@ MinuteWay is a greenfield, full-stack **B2B + B2C discovery and commerce platfor
 
 This repository is a clean rebuild. It does **not** reuse the previous MinuteWay frontend, backend, database schema or demo data.
 
+For the current implementation state, verification evidence, pending tasks and next-agent
+instructions, start with [MWORIGIN_NEXT_AGENT_HANDOVER.md](MWORIGIN_NEXT_AGENT_HANDOVER.md).
+
 The product has separate Seller Commerce, Brand marketing and Creator experiences sharing
-MinuteWay identities and authorized canonical business/product/campaign records. See
-[`PROJECT_HANDOVER.md`](PROJECT_HANDOVER.md) for the current implementation status, setup,
-migrations, deployment notes, known gaps and next steps. That handover distinguishes locally
-implemented and tested work from external provider and production configuration that remains
-unverified.
+MinuteWay identities and authorized canonical business/product/campaign records. See [MWORIGIN_COMPLETION_TRACKER.md](MWORIGIN_COMPLETION_TRACKER.md) and
+[MWORIGIN_NEXT_AGENT_HANDOVER.md](MWORIGIN_NEXT_AGENT_HANDOVER.md) for current implementation
+status, verification evidence and pending work. [`PROJECT_HANDOVER.md`](PROJECT_HANDOVER.md) is a
+historical snapshot and is superseded where it conflicts with those current status documents.
 
 ---
 

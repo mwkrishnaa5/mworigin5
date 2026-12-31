@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ErrorNote } from '../../components/ui'
 import { useAuth } from '../../lib/auth'
+import { safeInternalPath } from '../../lib/navigation'
 
 export default function CreatorAuth({ initialMode = 'login' }: { initialMode?: 'login' | 'register' }) {
   const { user, loginCreator, registerCreator, logout } = useAuth()
@@ -35,8 +36,7 @@ export default function CreatorAuth({ initialMode = 'login' }: { initialMode?: '
           platforms: form.platform_url ? [{ platform: form.platform, url: form.platform_url }] : [],
         })
       }
-      const requested = params.get('next') || ''
-      navigate(requested.startsWith('/') && !requested.startsWith('//') ? requested : '/creator', { replace: true })
+      navigate(safeInternalPath(params.get('next'), '/creator'), { replace: true })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not complete Creator Platform sign in.')
     } finally {
@@ -48,7 +48,7 @@ export default function CreatorAuth({ initialMode = 'login' }: { initialMode?: '
     return (
       <div className="container section" style={{ maxWidth: 680 }}>
         <div className="card card-lg">
-          <div className="eyebrow">MinuteWay Creator Platform</div>
+          <div className="eyebrow">Mworigin Creator Platform</div>
           <h1>{user.account_type === 'creator' ? 'Creator account signed in' : 'Switch to your Creator account'}</h1>
           <p className="muted">{user.account_type === 'creator'
             ? 'Continue to your Creator workspace.'
@@ -66,9 +66,9 @@ export default function CreatorAuth({ initialMode = 'login' }: { initialMode?: '
     <div className="container section" style={{ maxWidth: 900 }}>
       <div className="split">
         <div className="card card-lg">
-          <div className="eyebrow">MinuteWay Creator Platform</div>
+          <div className="eyebrow">Mworigin Creator Platform</div>
           <h1>{mode === 'login' ? 'Creator sign in' : 'Join as a creator'}</h1>
-          <p className="muted">A dedicated creator workspace using the same MinuteWay identity system.</p>
+          <p className="muted">A dedicated creator workspace using the same Mworigin identity system.</p>
           <form className="stack" onSubmit={(event) => void submit(event)}>
             {mode === 'register' ? (
               <>
@@ -125,7 +125,7 @@ export default function CreatorAuth({ initialMode = 'login' }: { initialMode?: '
           <div className="stack mt-2">
             <p className="small" style={{ color: '#cbd5e1' }}>Build a profile, add portfolio links, submit posts, Reels and Stories for review, and manage brand collaborations.</p>
             <p className="small" style={{ color: '#cbd5e1' }}>Follower information remains self-reported unless a supported official connection verifies it. No Instagram account is connected unless OAuth is actually completed.</p>
-            <Link className="btn btn-ghost" to="/auth">MinuteWay account sign in</Link>
+            <Link className="btn btn-ghost" to="/auth">Mworigin account sign in</Link>
           </div>
         </div>
       </div>

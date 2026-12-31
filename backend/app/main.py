@@ -2,11 +2,16 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from redis.exceptions import RedisError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from app.api.v1.router import api_router
 from app.core.config import settings
@@ -17,6 +22,18 @@ from app.core.logging import RequestContextMiddleware, configure_logging
 from app.services.seed import seed_reference_data
 
 logger = logging.getLogger(__name__)
+
+
+class PublicUploads(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        if (
+            path == "proofs"
+            or path.startswith("proofs/")
+            or path == "verification-private"
+            or path.startswith("verification-private/")
+        ):
+            raise StarletteHTTPException(status_code=404)
+        return await super().get_response(path, scope)
 
 
 @asynccontextmanager
@@ -80,7 +97,26 @@ async def unhandled_handler(_request: Request, exc: Exception):
 
 
 app.include_router(api_router, prefix=settings.api_prefix)
-app.mount("/uploads", StaticFiles(directory=settings.upload_dir, check_dir=False), name="uploads")
+app.mount("/uploads", PublicUploads(directory=settings.upload_dir, check_dir=False), name="uploads")
+
+
+@app.get("/ready", tags=["system"])
+def readiness():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        if settings.redis_url:
+            import redis
+
+            redis.Redis.from_url(
+                settings.redis_url,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+            ).ping()
+    except (SQLAlchemyError, RedisError) as exc:
+        logger.warning("Readiness dependency check failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="A required dependency is unavailable") from exc
+    return {"status": "ready", "service": "minuteway-api"}
 
 
 @app.get("/health", tags=["system"])

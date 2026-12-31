@@ -47,7 +47,7 @@ def test_create_publish_and_public_minuteway_website(client):
     body = created.json()
     assert body["status"] == "draft"
     assert body["accept_orders"] is True
-    assert body["require_login"] is True
+    assert body["require_login"] is False
     assert body["homepage"]["headline"] == "Handmade textiles for modern homes"
 
     hidden = client.get("/api/v1/public/sites/weave-craft")

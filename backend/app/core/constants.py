@@ -156,7 +156,7 @@ WEBSITE_RESERVED_SLUGS = frozenset(
 
 ORDER_STATUSES = ("pending", "confirmed", "packed", "shipped", "delivered", "cancelled", "returned")
 ORDER_ACTIVE_STATUSES = ("pending", "confirmed", "packed", "shipped")
-PAYMENT_STATUSES = ("pending", "paid", "cod_pending", "refunded", "failed")
-PAYMENT_METHODS = ("cod", "online")
+PAYMENT_STATUSES = ("pending", "paid", "cod_pending", "verification_pending", "refunded", "failed")
+PAYMENT_METHODS = ("cod", "upi", "manual", "online")
 INVENTORY_REASONS = ("restock", "adjustment", "sale", "return", "damage", "correction")
 HANDOFF_TTL_HOURS = 72

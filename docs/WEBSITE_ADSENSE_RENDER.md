@@ -32,31 +32,21 @@ add a verified prerendering or server-rendering strategy before launch.
 
 ## AdSense status and placement
 
-No publisher ID, ad-slot IDs, AdSense approval, consent-management platform or `ads.txt` record is
-available in the repository. Publisher ads therefore remain **disabled** by default. No ID or
-approval status is fabricated.
+The frontend includes the AdSense verification meta tag and one Google Auto Ads loader in
+`frontend/index.html`. The publisher ID is `ca-pub-6014577812389834`. `frontend/public/ads.txt`
+publishes Google's `DIRECT` seller record and is copied to `/ads.txt` by Vite during production
+builds. The app does not create manual ad-unit elements or blank ad slots.
 
-When approved and consent-ready, the code permits slots only on these editorial guides:
-
-- `/resources/compare-supplier-quotes`
-- `/resources/catalogue-checklist`
-- `/resources/creator-campaign-brief`
-
-Ads are not rendered on authentication, account, checkout, seller storefront, or private Seller,
-Brand, Creator, Admin and Developer workspace routes. The two guide slots require valid publisher
-and slot IDs, `VITE_ADSENSE_ENABLED=true`, and `VITE_ADSENSE_CONSENT_READY=true`. They also require
-a runtime `mw:advertising-consent` event whose `detail.granted` value is `true`. A certified CMP
-integration must be responsible for that event; do not dispatch it from an unverified, static
-consent setting.
+MWOrigin's separate paid sponsored listings remain unchanged. AdSense does not replace or override
+seller advertising, marketplace sponsored listings, Meta OAuth, or other application routes.
 
 Before enabling:
 
 1. Apply for and verify the actual AdSense publisher account and site approval.
 2. Select an appropriate Google-certified CMP and implement/verify its consent integration.
-3. Configure the actual `ca-pub-...` ID and slot IDs in the frontend build environment.
-4. Publish the exact `ads.txt` record supplied by AdSense at the site root.
-5. Test consent grant and denial, no-consent behavior, ad labeling, responsive display and all
-   excluded paths in a production-like deployment.
+3. Verify that the publisher ID in the frontend head and the seller record in `ads.txt` match the
+   values provided by AdSense.
+4. Test the production site, including the `/ads.txt` response and applicable consent behavior.
 
 ## Current deployment and domain findings
 

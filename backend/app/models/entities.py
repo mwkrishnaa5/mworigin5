@@ -35,7 +35,12 @@ class User(Base, TimestampMixin):
     phone: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="customer")
     account_type: Mapped[str] = mapped_column(String(20), nullable=False, default="customer")
+    developer_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    phone_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -141,6 +146,41 @@ class CrmFollowUp(Base, TimestampMixin):
     )
 
 
+class CustomerActivity(Base):
+    __tablename__ = "customer_activities"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    customer_user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_admin_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    assigned_admin_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    enquiry_id: Mapped[str | None] = mapped_column(
+        ForeignKey("enquiries.id", ondelete="SET NULL")
+    )
+    order_id: Mapped[str | None] = mapped_column(
+        ForeignKey("orders.id", ondelete="SET NULL")
+    )
+    activity_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    summary: Mapped[str] = mapped_column(String(200), nullable=False)
+    details: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_customer_activities_user_created", "customer_user_id", "created_at"),
+        Index("ix_customer_activities_assignee_due", "assigned_admin_id", "due_at"),
+        Index("ix_customer_activities_enquiry", "enquiry_id", "created_at"),
+    )
+
+
 class InstagramConnection(Base, TimestampMixin):
     __tablename__ = "instagram_connections"
 
@@ -231,6 +271,12 @@ class BrandAccount(Base, TimestampMixin):
     business_type: Mapped[str] = mapped_column(String(40), nullable=False, default="brand")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     website_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    country: Mapped[str] = mapped_column(String(100), nullable=False, default="India")
+    phone: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    category: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    logo_path: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    onboarding_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     city: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     state: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     country: Mapped[str] = mapped_column(String(100), nullable=False, default="India")
@@ -308,6 +354,15 @@ class CreatorProfile(Base, TimestampMixin):
     availability: Mapped[str] = mapped_column(String(30), nullable=False, default="available")
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     portfolio_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    country: Mapped[str] = mapped_column(String(100), nullable=False, default="India")
+    phone: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    languages: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    interests: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    profile_image_path: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    website_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    availability: Mapped[str] = mapped_column(String(30), nullable=False, default="available")
+    onboarding_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     platforms: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     audience_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     audience_source: Mapped[str] = mapped_column(String(30), nullable=False, default="self_reported")
@@ -712,7 +767,7 @@ class Enquiry(Base, TimestampMixin):
     number: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
     customer_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
-    status: Mapped[str] = mapped_column(String(30), nullable=False, default="submitted")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="submitted")
     enquiry_type: Mapped[str] = mapped_column(String(30), nullable=False, default="product")
     buyer_type: Mapped[str] = mapped_column(String(20), nullable=False, default="individual")
     message: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -733,6 +788,17 @@ class Enquiry(Base, TimestampMixin):
     idempotency_key: Mapped[str] = mapped_column(String(80), nullable=False)
     submission_id: Mapped[str] = mapped_column(String(36), nullable=False, default=new_id, index=True)
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="web")
+    admin_lead_status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="new"
+    )
+    admin_priority: Mapped[str] = mapped_column(String(20), nullable=False, default="normal")
+    admin_assigned_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "users.id",
+            ondelete="SET NULL",
+            name="fk_enquiries_admin_assigned_user_id",
+        )
+    )
     estimated_total_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     viewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -746,6 +812,7 @@ class Enquiry(Base, TimestampMixin):
         UniqueConstraint("customer_id", "seller_id", "idempotency_key", name="uq_enquiry_idempotency"),
         Index("ix_enquiries_seller_status", "seller_id", "status"),
         Index("ix_enquiries_customer", "customer_id", "created_at"),
+        Index("ix_enquiries_admin_pipeline", "admin_lead_status", "admin_priority", "created_at"),
     )
 
 
@@ -801,7 +868,7 @@ class Requirement(Base, TimestampMixin):
     __tablename__ = "requirements"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    number: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
+    number: Mapped[str] = mapped_column(String(24), unique=True, nullable=False)
     customer_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     category_id: Mapped[str | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"))
     title: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -941,7 +1008,7 @@ class VerificationRequest(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    status: Mapped[str] = mapped_column(String(40), nullable=False, default="pending")
     business_type: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     gstin: Mapped[str] = mapped_column(String(15), nullable=False, default="")
     pan: Mapped[str] = mapped_column(String(10), nullable=False, default="")
@@ -952,8 +1019,134 @@ class VerificationRequest(Base):
     reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+    onboarding_status: Mapped[str] = mapped_column(String(40), nullable=False, default="draft")
+    registration_status: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    registration_identifier_type: Mapped[str] = mapped_column(String(30), nullable=False, default="")
+    registration_identifier_ciphertext: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    application_data_ciphertext: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    gst_match_status: Mapped[str] = mapped_column(String(40), nullable=False, default="api_unavailable")
+    ownership_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    ownership_method: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    business_email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    business_phone_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    provider_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    provider_lookup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (Index("ix_verifications_status", "status", "submitted_at"),)
+
+
+class VerificationLookup(Base):
+    __tablename__ = "verification_lookups"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    verification_id: Mapped[str] = mapped_column(
+        ForeignKey("verification_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    provider_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(40), nullable=False)
+    response_ciphertext: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    match_results: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (Index("ix_verification_lookups_application", "verification_id", "retrieved_at"),)
+
+
+class VerificationOTP(Base):
+    __tablename__ = "verification_otps"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    verification_id: Mapped[str] = mapped_column(
+        ForeignKey("verification_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    target_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivery_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (Index("ix_verification_otps_user", "user_id", "channel", "created_at"),)
+
+
+class VerificationOwnershipAttempt(Base):
+    __tablename__ = "verification_ownership_attempts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    verification_id: Mapped[str] = mapped_column(
+        ForeignKey("verification_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    method: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    evidence: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (Index("ix_verification_ownership_application", "verification_id", "attempted_at"),)
+
+
+class VerificationDocument(Base):
+    __tablename__ = "verification_documents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    verification_id: Mapped[str] = mapped_column(
+        ForeignKey("verification_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    document_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    scan_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_verification_documents_application", "verification_id", "uploaded_at"),
+        Index("ix_verification_documents_seller", "seller_id", "uploaded_at"),
+    )
+
+
+class VerificationConsent(Base):
+    __tablename__ = "verification_consents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    verification_id: Mapped[str] = mapped_column(
+        ForeignKey("verification_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    consent_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    text_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_verification_consents_application", "verification_id", "granted_at"),)
+
+
+class VerificationHistory(Base):
+    __tablename__ = "verification_history"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    verification_id: Mapped[str] = mapped_column(
+        ForeignKey("verification_requests.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    event_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    from_status: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    to_status: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (Index("ix_verification_history_application", "verification_id", "created_at"),)
 
 
 class AuditLog(Base):
@@ -976,10 +1169,10 @@ class SellerWebsite(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     seller_id: Mapped[str] = mapped_column(
-        ForeignKey("sellers.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+        ForeignKey("sellers.id", ondelete="CASCADE"), unique=True, nullable=False
     )
     name: Mapped[str] = mapped_column(String(160), nullable=False)
-    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     mode: Mapped[str] = mapped_column(String(20), nullable=False, default="minuteway")
     external_url: Mapped[str] = mapped_column(String(400), nullable=False, default="")
@@ -987,7 +1180,10 @@ class SellerWebsite(Base, TimestampMixin):
     checkout_label: Mapped[str] = mapped_column(String(60), nullable=False, default="Buy on seller website")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     accept_orders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    require_login: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    require_login: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    accept_cod: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    upi_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    manual_payment_instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
     show_reviews: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     logo_path: Mapped[str] = mapped_column(String(400), nullable=False, default="")
     banner_path: Mapped[str] = mapped_column(String(400), nullable=False, default="")
@@ -1048,8 +1244,8 @@ class Order(Base, TimestampMixin):
     __tablename__ = "orders"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    number: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
-    public_token: Mapped[str] = mapped_column(String(48), unique=True, nullable=False, index=True)
+    number: Mapped[str] = mapped_column(String(24), unique=True, nullable=False)
+    public_token: Mapped[str] = mapped_column(String(48), unique=True, nullable=False)
     seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
     website_id: Mapped[str | None] = mapped_column(ForeignKey("seller_websites.id", ondelete="SET NULL"))
     customer_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -1057,6 +1253,8 @@ class Order(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
     payment_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     payment_method: Mapped[str] = mapped_column(String(20), nullable=False, default="cod")
+    payment_reference: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    payment_reference_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     customer_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     customer_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     customer_phone: Mapped[str] = mapped_column(String(20), nullable=False, default="")
@@ -1124,11 +1322,28 @@ class OrderEvent(Base):
     __table_args__ = (Index("ix_order_events_order", "order_id", "created_at"),)
 
 
+class OrderComplaint(Base, TimestampMixin):
+    __tablename__ = "order_complaints"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    category: Mapped[str] = mapped_column(String(30), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")
+    resolution_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    evidence_keys: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+    __table_args__ = (
+        Index("ix_order_complaints_order", "order_id", "created_at"),
+        Index("ix_order_complaints_status", "status", "created_at"),
+    )
+
+
 class ExternalCheckoutReferral(Base, TimestampMixin):
     __tablename__ = "external_checkout_referrals"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
     seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
     website_id: Mapped[str | None] = mapped_column(ForeignKey("seller_websites.id", ondelete="SET NULL"))
     product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))
@@ -1160,9 +1375,9 @@ class ExternalOrderEvent(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     referral_id: Mapped[str] = mapped_column(
-        ForeignKey("external_checkout_referrals.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("external_checkout_referrals.id", ondelete="CASCADE"), nullable=False
     )
-    event_key: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    event_key: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     event_type: Mapped[str] = mapped_column(String(40), nullable=False)
     supplier_order_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     order_status: Mapped[str] = mapped_column(String(30), nullable=False, default="")
@@ -1196,7 +1411,7 @@ class EnquiryHandoff(Base):
     __tablename__ = "enquiry_handoffs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    token: Mapped[str] = mapped_column(String(48), unique=True, nullable=False, index=True)
+    token: Mapped[str] = mapped_column(String(48), unique=True, nullable=False)
     enquiry_id: Mapped[str] = mapped_column(ForeignKey("enquiries.id", ondelete="CASCADE"), nullable=False)
     seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -1236,9 +1451,56 @@ class App(Base, TimestampMixin):
     docs_url: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     support_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     is_builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    execution_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="native")
     reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     rejection_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class DeveloperTestStore(Base):
+    __tablename__ = "developer_test_stores"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    developer_user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    app_id: Mapped[str] = mapped_column(ForeignKey("apps.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    fixture_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    credential_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+    last_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_developer_test_stores_owner_created", "developer_user_id", "created_at"),)
+
+
+class DeveloperTestStoreLog(Base):
+    __tablename__ = "developer_test_store_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    test_store_id: Mapped[str] = mapped_column(
+        ForeignKey("developer_test_stores.id", ondelete="CASCADE"), nullable=False
+    )
+    level: Mapped[str] = mapped_column(String(12), nullable=False)
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (Index("ix_test_store_logs_store_created", "test_store_id", "created_at"),)
+
+
+class DeveloperTestStoreLogRateLimit(Base):
+    __tablename__ = "developer_test_store_log_rate_limits"
+
+    test_store_id: Mapped[str] = mapped_column(
+        ForeignKey("developer_test_stores.id", ondelete="CASCADE"), primary_key=True
+    )
+    window_start: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class AppInstallation(Base):

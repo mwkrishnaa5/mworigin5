@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ErrorNote, PageLoader } from '../../components/ui'
-import { api } from '../../lib/api'
+import { api, queryString } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { formatINR } from '../../lib/format'
 import { clearAdClick, currentAdClickId } from '../../lib/ads'
@@ -22,14 +22,23 @@ export default function SiteCheckout() {
   const { slug = '' } = useParams()
   const [params] = useSearchParams()
   const handoff = params.get('handoff') || ''
+  const directProductId = params.get('product') || ''
+  const parsedQuantity = Number(params.get('quantity'))
+  const requestedQuantity = Number.isSafeInteger(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 1
   const navigate = useNavigate()
   const location = useLocation()
   const { user, logout, loading: authLoading } = useAuth()
   const cart = useSiteCart(slug)
   const { data: website, loading: siteLoading, error: siteError } = useApi<PublicWebsite>(slug ? `/public/sites/${slug}` : null)
-  const { data: handoffData, loading: handoffLoading, error: handoffError } = useApi<PublicCheckout>(
-    slug && handoff ? `/public/sites/${slug}/checkout?handoff=${encodeURIComponent(handoff)}` : null,
-  )
+  const checkoutQuery = queryString({
+    handoff: handoff || null,
+    product_id: !handoff ? directProductId || null : null,
+    quantity: !handoff && directProductId ? requestedQuantity : null,
+  })
+  const checkoutPath = slug && (handoff || directProductId)
+    ? `/public/sites/${slug}/checkout${checkoutQuery}`
+    : null
+  const { data: checkoutData, loading: checkoutLoading, error: checkoutError } = useApi<PublicCheckout>(checkoutPath)
   const [form, setForm] = useState({
     customer_name: '',
     customer_email: '',
@@ -38,9 +47,10 @@ export default function SiteCheckout() {
     shipping_city: '',
     shipping_state: '',
     shipping_pincode: '',
-    payment_method: 'cod' as 'cod' | 'online',
+    payment_method: 'cod' as 'cod' | 'upi' | 'manual',
     notes: '',
   })
+  const [directQuantity, setDirectQuantity] = useState(requestedQuantity)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -58,13 +68,28 @@ export default function SiteCheckout() {
     }))
   }, [user])
 
+  useEffect(() => {
+    setDirectQuantity(requestedQuantity)
+  }, [directProductId, requestedQuantity])
+
+  const availablePaymentMethods = [
+    ...(website?.website.accept_cod ? ['cod' as const] : []),
+    ...(website?.website.upi_id ? ['upi' as const] : []),
+    ...(website?.website.manual_payment_instructions ? ['manual' as const] : []),
+  ]
+
+  useEffect(() => {
+    if (!availablePaymentMethods.length || availablePaymentMethods.includes(form.payment_method)) return
+    setForm((current) => ({ ...current, payment_method: availablePaymentMethods[0] }))
+  }, [availablePaymentMethods.join(','), form.payment_method])
+
   const lines = useMemo<CheckoutLine[]>(() => {
-    if (handoffData) {
-      return handoffData.items.map((item) => ({
+    if (checkoutData) {
+      return checkoutData.items.map((item) => ({
         product_id: item.product_id,
         name: item.name,
         sku: item.sku,
-        quantity: item.quantity,
+        quantity: directProductId ? Math.max(item.moq, directQuantity) : item.quantity,
         unit_price_paise: item.unit_price_paise,
       }))
     }
@@ -81,7 +106,7 @@ export default function SiteCheckout() {
         unit_price_paise: product.price_paise,
       }]
     })
-  }, [cart.lines, handoffData, website])
+  }, [cart.lines, checkoutData, directProductId, directQuantity, website])
 
   const total = lines.reduce((sum, line) => sum + line.unit_price_paise * line.quantity, 0)
   const checkoutExtensions = (website?.extensions ?? []).filter((item) => item.slot === 'checkout')
@@ -89,8 +114,8 @@ export default function SiteCheckout() {
   const codFeePaise = form.payment_method === 'cod' ? Number(codFeeExt?.config?.fee_paise || 0) : 0
   const appFeePaise = codFeePaise
   const estimatedTotal = total + appFeePaise
-  const loading = siteLoading || handoffLoading
-  const loadError = siteError || handoffError
+  const loading = siteLoading || checkoutLoading
+  const loadError = siteError || checkoutError
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -103,7 +128,11 @@ export default function SiteCheckout() {
     try {
       const result = await api.post<PublicOrder>(`/public/sites/${slug}/orders`, {
         ...form,
-        items: lines.map((line) => ({ product_id: line.product_id, quantity: line.quantity })),
+        items: lines.map((line) => ({
+          product_id: line.product_id,
+          quantity: line.quantity,
+          expected_unit_price_paise: line.unit_price_paise,
+        })),
         handoff_token: handoff || null,
         visitor_id: getVisitorId(),
         ad_click_id: currentAdClickId(),
@@ -178,11 +207,14 @@ export default function SiteCheckout() {
       {!website.website.accept_orders ? (
         <div className="alert alert-warning mb-2">This seller has not enabled orders on this website yet.</div>
       ) : null}
-      {handoff ? <div className="alert alert-info mb-2">Items from your MinuteWay enquiry are pre-filled below.</div> : null}
+      {handoff ? <div className="alert alert-info mb-2">Items from your Mworigin enquiry are pre-filled below.</div> : null}
       {!user ? (
         <div className="alert alert-info mb-2">
           You are checking out as a guest. <Link to={`/site/${slug}/login?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`}>Sign in</Link> to keep this order in your account.
         </div>
+      ) : null}
+      {directProductId && lines.length ? (
+        <div className="alert alert-info mb-2">Product checkout link · quantity is adjustable; minimum order quantity applies.</div>
       ) : null}
       <ErrorNote message={error} />
       {checkoutExtensions.length ? (
@@ -216,17 +248,27 @@ export default function SiteCheckout() {
 
           <div className="card">
             <h3>Payment</h3>
-            <label className="row small" style={{ gap: '0.5rem' }}>
-              <input type="radio" checked={form.payment_method === 'cod'} onChange={() => setForm({ ...form, payment_method: 'cod' })} />
-              Cash on delivery / pay seller on delivery
-            </label>
-            <label className="row small mt-1" style={{ gap: '0.5rem' }}>
-              <input type="radio" checked={form.payment_method === 'online'} onChange={() => setForm({ ...form, payment_method: 'online' })} />
-              Online payment — seller will share a secure payment link
-            </label>
-            <div className="disclaimer mt-2">
-              Online gateway collection is being connected. For now, the seller can confirm payment from their orders page.
-            </div>
+            {availablePaymentMethods.map((method) => (
+              <label className="row small mt-1" style={{ gap: '0.5rem' }} key={method}>
+                <input
+                  type="radio"
+                  checked={form.payment_method === method}
+                  onChange={() => setForm({ ...form, payment_method: method })}
+                />
+                {method === 'cod' ? 'Cash on delivery — pay the seller on delivery' : null}
+                {method === 'upi' ? `UPI / PhonePe — pay directly to ${website.website.upi_id}` : null}
+                {method === 'manual' ? 'Seller-configured manual payment' : null}
+              </label>
+            ))}
+            {form.payment_method === 'manual' ? (
+              <div className="disclaimer mt-2">{website.website.manual_payment_instructions}</div>
+            ) : null}
+            {form.payment_method === 'upi' ? (
+              <div className="disclaimer mt-2">After placing the order, open your UPI app from the secure order page and submit the transaction reference. The seller confirms payment after checking their own account; Mworigin does not collect UPI payments.</div>
+            ) : null}
+            {!availablePaymentMethods.length ? (
+              <div className="alert alert-warning">The seller has not configured a payment option. Contact the seller before placing an order.</div>
+            ) : null}
           </div>
         </div>
 
@@ -237,7 +279,23 @@ export default function SiteCheckout() {
             {lines.map((line) => (
               <div key={line.product_id} className="row-between small">
                 <span>{line.name}<div className="small muted">SKU {line.sku || '—'}</div></span>
-                <span>{line.quantity} × {formatINR(line.unit_price_paise)}</span>
+                {directProductId === line.product_id ? (
+                  <label className="small">Qty
+                    <input
+                      type="number"
+                      min={checkoutData?.items.find((item) => item.product_id === line.product_id)?.moq ?? 1}
+                      max={100000}
+                      step={1}
+                      value={line.quantity}
+                      onChange={(event) => {
+                        const minimum = checkoutData?.items.find((item) => item.product_id === line.product_id)?.moq ?? 1
+                        setDirectQuantity(Math.min(100000, Math.max(minimum, Number(event.target.value) || minimum)))
+                      }}
+                      style={{ width: 88 }}
+                    />
+                  </label>
+                ) : <span>{line.quantity} × {formatINR(line.unit_price_paise)}</span>}
+                {directProductId === line.product_id ? <span>{line.quantity} × {formatINR(line.unit_price_paise)}</span> : null}
               </div>
             ))}
           </div>
@@ -249,10 +307,10 @@ export default function SiteCheckout() {
           ) : null}
           <div className="row-between" style={{ fontSize: '1.1rem', fontWeight: 800 }}><span>Total</span><span>{formatINR(estimatedTotal)}</span></div>
           <p className="small muted">Final fees are confirmed by the seller when the order is placed.</p>
-          <button className="btn btn-primary mt-2" disabled={busy || !lines.length || !website.website.accept_orders} style={{ width: '100%' }}>
+          <button className="btn btn-primary mt-2" disabled={busy || !lines.length || !website.website.accept_orders || !availablePaymentMethods.length} style={{ width: '100%' }}>
             {busy ? 'Placing order…' : 'Place order'}
           </button>
-          <p className="small muted mt-1">You will get an order number and tracking link. No MinuteWay marketplace checkout is involved.</p>
+          <p className="small muted mt-1">You will get an order number and tracking link. No Mworigin marketplace checkout is involved.</p>
         </aside>
       </form>
     </div>

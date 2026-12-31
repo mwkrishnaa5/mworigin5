@@ -25,6 +25,7 @@ from app.core.constants import (
     WHATSAPP_MODES,
     canonical_seller_type,
 )
+from app.core.webhook_urls import parse_webhook_url
 
 T = TypeVar("T")
 
@@ -68,6 +69,15 @@ def _http_url(value: str) -> str:
     return value
 
 
+def _validate_app_webhook_config(config: dict) -> None:
+    target = config.get("webhook_url")
+    if target in (None, ""):
+        return
+    if not isinstance(target, str):
+        raise ValueError("webhook_url must be a string")
+    parse_webhook_url(target)
+
+
 class RegisterIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
@@ -108,6 +118,7 @@ class UserOut(ORMModel):
     phone: str
     role: str
     account_type: str
+    developer_enabled: bool = False
     is_active: bool
     created_at: datetime
 
@@ -200,7 +211,6 @@ class SellerCard(ORMModel):
     id: str
     slug: str
     business_name: str
-    owner_name: str
     seller_type: str
     city: str
     state: str
@@ -217,22 +227,23 @@ class SellerCard(ORMModel):
 
 class SellerOut(SellerCard):
     description: str
-    pincode: str
-    address: str
     phone: str
     whatsapp_number: str
     website_url: str
     banner_path: str
-    gstin: str
-    pan: str
     employees: int | None
     avg_response_minutes: float
-    status: str
-    lat: float | None
-    lng: float | None
 
 
 class SellerPrivateOut(SellerOut):
+    owner_name: str
+    pincode: str
+    address: str
+    gstin: str
+    pan: str
+    status: str
+    lat: float | None
+    lng: float | None
     notification_email: str
     notify_email: bool
     notify_whatsapp: bool
@@ -269,7 +280,10 @@ class SellerWebsiteOut(ORMModel):
     checkout_label: str = "Buy on seller website"
     status: str
     accept_orders: bool = True
-    require_login: bool = True
+    require_login: bool = False
+    accept_cod: bool = True
+    upi_id: str = ""
+    manual_payment_instructions: str = ""
     show_reviews: bool = True
     logo_path: str
     banner_path: str
@@ -289,7 +303,10 @@ class SellerWebsiteCreateIn(BaseModel):
     description: str = Field(default="", max_length=2000)
     mode: Literal["minuteway", "external"] = "minuteway"
     accept_orders: bool = True
-    require_login: bool = True
+    require_login: bool = False
+    accept_cod: bool = True
+    upi_id: str = Field(default="", max_length=120)
+    manual_payment_instructions: str = Field(default="", max_length=2000)
     external_url: str = Field(default="", max_length=400)
     checkout_url: str = Field(default="", max_length=400)
     checkout_label: str = Field(default="Buy on seller website", max_length=60)
@@ -320,6 +337,14 @@ class SellerWebsiteCreateIn(BaseModel):
     def valid_checkout_url(cls, value: str) -> str:
         return _http_url(value)
 
+    @field_validator("upi_id")
+    @classmethod
+    def valid_upi_id(cls, value: str) -> str:
+        value = value.strip()
+        if value and not re.fullmatch(r"[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,64}", value):
+            raise ValueError("Enter a valid UPI ID")
+        return value
+
     @field_validator("contact_email")
     @classmethod
     def valid_contact_email(cls, value: str) -> str:
@@ -336,6 +361,9 @@ class SellerWebsiteUpdateIn(BaseModel):
     mode: Literal["minuteway", "external"] | None = None
     accept_orders: bool | None = None
     require_login: bool | None = None
+    accept_cod: bool | None = None
+    upi_id: str | None = Field(default=None, max_length=120)
+    manual_payment_instructions: str | None = Field(default=None, max_length=2000)
     external_url: str | None = Field(default=None, max_length=400)
     checkout_url: str | None = Field(default=None, max_length=400)
     checkout_label: str | None = Field(default=None, max_length=60)
@@ -368,6 +396,16 @@ class SellerWebsiteUpdateIn(BaseModel):
     def valid_checkout_url(cls, value: str | None) -> str | None:
         return _http_url(value or "") if value is not None else None
 
+    @field_validator("upi_id")
+    @classmethod
+    def valid_upi_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if value and not re.fullmatch(r"[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,64}", value):
+            raise ValueError("Enter a valid UPI ID")
+        return value
+
     @field_validator("contact_email")
     @classmethod
     def valid_contact_email(cls, value: str | None) -> str | None:
@@ -391,8 +429,6 @@ class PublicWebsiteProduct(BaseModel):
     unit: str
     product_type: str
     stock_status: str
-    track_inventory: bool = False
-    stock_quantity: int = 0
     image_path: str = ""
     category_name: str = ""
     trust_id: str = ""
@@ -728,6 +764,13 @@ class ProductOut(ORMModel):
     seller: SellerCard | None = None
     category: CategoryOut | None = None
     promotions: list["ApprovedPromotionOut"] = Field(default_factory=list)
+
+
+class ProductPublicOut(ProductOut):
+    track_inventory: bool = Field(default=False, exclude=True)
+    stock_quantity: int = Field(default=0, exclude=True)
+    gst_rate: float = Field(default=0, exclude=True)
+    hsn_code: str = Field(default="", exclude=True)
 
 
 class CreatorRateIn(BaseModel):
@@ -1147,6 +1190,10 @@ class CatalogueOut(ORMModel):
     seller: SellerCard | None = None
 
 
+class PublicCatalogueOut(CatalogueOut):
+    products: list[ProductPublicOut] = Field(default_factory=list)
+
+
 class BasketItemIn(BaseModel):
     product_id: str
     variant_id: str | None = None
@@ -1467,6 +1514,47 @@ class VerificationDecisionIn(BaseModel):
     reason: str = Field(default="", max_length=2000)
 
 
+class VerificationApplicationIn(BaseModel):
+    business_type: str = Field(min_length=1, max_length=50)
+    business_name: str = Field(default="", max_length=160)
+    registration_status: Literal["registered", "not_registered"]
+    registration_identifier_type: Literal["gstin", "cin", "llpin", "udyam", "pan", "none"]
+    registration_identifier: str = Field(default="", max_length=30)
+    store_name: str = Field(default="", max_length=160)
+    contact_person: str = Field(default="", max_length=120)
+    business_email: str = Field(default="", max_length=255)
+    mobile_number: str = Field(default="", max_length=20)
+    website: str = Field(default="", max_length=300)
+    operational_address: str = Field(default="", max_length=1000)
+    use_registered_address: bool = True
+    representative_role: str = Field(default="", max_length=80)
+
+
+class VerificationConsentIn(BaseModel):
+    consent_type: Literal["gst_lookup", "ownership_contact", "document_processing"]
+    granted: bool
+
+
+class VerificationOTPRequestIn(BaseModel):
+    channel: Literal["account_email", "account_phone", "business_email", "business_phone"]
+
+
+class VerificationOTPVerifyIn(BaseModel):
+    otp_id: str = Field(min_length=36, max_length=36)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
+
+VerificationDocumentType = Literal[
+    "gst_certificate", "business_registration", "pan", "bank_statement",
+    "utility_bill", "representative_identity", "other",
+]
+
+
+class VerificationAdminActionIn(BaseModel):
+    action: Literal["approve", "reject", "request_information", "suspend", "restore", "rerun_gst"]
+    reason: str = Field(min_length=1, max_length=2000)
+
+
 class SellerStatusIn(BaseModel):
     status: Literal["pending", "active", "suspended"]
     reason: str = Field(default="", max_length=2000)
@@ -1637,6 +1725,48 @@ class CrmFollowUpIn(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     note: str = Field(default="", max_length=4000)
     due_at: datetime
+
+
+class AdminCustomerActivityIn(BaseModel):
+    activity_type: Literal["note", "follow_up", "call_outcome", "customer_response"]
+    summary: str = Field(min_length=2, max_length=200)
+    details: str = Field(default="", max_length=4000)
+    enquiry_id: str | None = Field(default=None, max_length=36)
+    order_id: str | None = Field(default=None, max_length=36)
+    assigned_admin_id: str | None = Field(default=None, max_length=36)
+    due_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_follow_up(self):
+        if self.activity_type == "follow_up" and self.due_at is None:
+            raise ValueError("A follow-up requires a due date")
+        return self
+
+
+class AdminCustomerAssignIn(BaseModel):
+    assigned_admin_id: str | None
+
+
+class AdminCustomerUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, max_length=20)
+    is_active: bool | None = None
+
+
+class AdminLeadUpdateIn(BaseModel):
+    lead_status: Literal[
+        "new",
+        "contact_pending",
+        "contacted",
+        "interested",
+        "quotation_received",
+        "negotiation",
+        "converted",
+        "not_interested",
+        "closed",
+    ] | None = None
+    priority: Literal["low", "normal", "high", "urgent"] | None = None
+    assigned_admin_id: str | None = Field(default=None, max_length=36)
 
 
 class InstagramConnectionIn(BaseModel):
@@ -1846,6 +1976,49 @@ class AppOut(ORMModel):
     docs_url: str = ""
     support_email: str = ""
     is_builtin: bool = False
+    execution_mode: str = "native"
+    created_at: datetime
+
+
+class DeveloperTestStoreCreateIn(BaseModel):
+    app_id: str = Field(min_length=1, max_length=36)
+    name: str = Field(default="My test store", min_length=2, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Test store name must contain at least two non-space characters")
+        return value
+
+
+class DeveloperTestStoreOut(ORMModel):
+    id: str
+    app_id: str
+    name: str
+    status: Literal["active", "suspended"]
+    fixture_data: dict
+    created_at: datetime
+    updated_at: datetime
+    last_reset_at: datetime | None
+    suspended_at: datetime | None
+
+
+class DeveloperTestStoreCreatedOut(BaseModel):
+    store: DeveloperTestStoreOut
+    test_credential: str
+
+
+class DeveloperTestStoreLogIn(BaseModel):
+    level: Literal["info", "warning", "error"] = "info"
+    message: str = Field(min_length=1, max_length=500)
+
+
+class DeveloperTestStoreLogOut(ORMModel):
+    id: str
+    level: str
+    message: str
     created_at: datetime
 
 
@@ -1857,6 +2030,12 @@ class AppReviewIn(BaseModel):
 class AppInstallIn(BaseModel):
     scopes: list[str] = Field(default_factory=list)
     config: dict = Field(default_factory=dict)
+
+    @field_validator("config")
+    @classmethod
+    def valid_webhook_target(cls, value: dict) -> dict:
+        _validate_app_webhook_config(value)
+        return value
 
 
 class AppInstallationUpdateIn(BaseModel):
@@ -1874,6 +2053,13 @@ class AppInstallationUpdateIn(BaseModel):
         if bad:
             raise ValueError(f"Unknown scopes: {bad}")
         return sorted(set(value))
+
+    @field_validator("config")
+    @classmethod
+    def valid_webhook_target(cls, value: dict | None) -> dict | None:
+        if value is not None:
+            _validate_app_webhook_config(value)
+        return value
 
 
 class AppInstallationOut(BaseModel):
@@ -1998,6 +2184,8 @@ class PublicTrustRecordOut(ORMModel):
     status: str
     title: str
     summary: str
+    evidence_source: str = "unknown"
+    evidence_label: str = ""
     verified_at: datetime | None = None
     created_at: datetime
 
@@ -2088,7 +2276,8 @@ class WebhookCreateIn(BaseModel):
     @field_validator("url")
     @classmethod
     def valid_url(cls, value: str) -> str:
-        return _http_url(value)
+        parse_webhook_url(value)
+        return value
 
 
 class WebhookOut(BaseModel):
@@ -2145,6 +2334,18 @@ class OrderEventOut(ORMModel):
     created_at: datetime
 
 
+class OrderComplaintOut(BaseModel):
+    id: str
+    order_id: str
+    category: str
+    description: str
+    status: str
+    resolution_note: str
+    evidence_urls: list[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
 class OrderOut(ORMModel):
     id: str
     number: str
@@ -2156,6 +2357,8 @@ class OrderOut(ORMModel):
     status: str
     payment_status: str
     payment_method: str
+    payment_reference: str = ""
+    payment_reference_submitted_at: datetime | None = None
     customer_name: str
     customer_email: str
     customer_phone: str
@@ -2192,6 +2395,7 @@ class OrderOut(ORMModel):
     updated_at: datetime
     items: list[OrderItemOut] = Field(default_factory=list)
     events: list[OrderEventOut] = Field(default_factory=list)
+    complaints: list[OrderComplaintOut] = Field(default_factory=list)
 
 
 class OrderUpdateIn(BaseModel):
@@ -2212,6 +2416,23 @@ class OrderUpdateIn(BaseModel):
 
 class OrderVerifyIn(BaseModel):
     code: str = Field(min_length=4, max_length=12)
+
+
+class OrderPaymentReferenceIn(BaseModel):
+    reference: str = Field(min_length=4, max_length=120)
+
+    @field_validator("reference")
+    @classmethod
+    def valid_reference(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter the payment reference")
+        return value
+
+
+class OrderComplaintUpdateIn(BaseModel):
+    status: Literal["under_review", "resolved", "rejected"]
+    resolution_note: str = Field(default="", max_length=2000)
 
 
 class InventoryRowOut(BaseModel):
@@ -2266,6 +2487,7 @@ class InventoryMovementOut(ORMModel):
 class CheckoutItemIn(BaseModel):
     product_id: str
     quantity: int = Field(default=1, ge=1, le=100_000)
+    expected_unit_price_paise: int | None = Field(default=None, ge=0, le=2_000_000_000)
 
 
 class PublicOrderCreateIn(BaseModel):
@@ -2277,7 +2499,7 @@ class PublicOrderCreateIn(BaseModel):
     shipping_city: str = Field(min_length=1, max_length=80)
     shipping_state: str = Field(default="", max_length=80)
     shipping_pincode: str = Field(min_length=4, max_length=10)
-    payment_method: Literal["cod", "online"] = "cod"
+    payment_method: Literal["cod", "upi", "manual", "online"] = "cod"
     notes: str = Field(default="", max_length=2000)
     handoff_token: str | None = Field(default=None, max_length=48)
     visitor_id: str = Field(default="", max_length=48)
@@ -2307,6 +2529,7 @@ class HandoffItemOut(BaseModel):
     quantity: int
     unit_price_paise: int
     image_path: str = ""
+    moq: int = 1
 
 
 class PublicCheckoutOut(BaseModel):

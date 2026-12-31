@@ -1,6 +1,9 @@
+from app.core.config import settings
+from app.models import DeveloperTestStore, DeveloperTestStoreLogRateLimit, Product, Seller, User
 from tests.conftest import auth_headers, create_product, make_admin, register
 from tests.test_commerce import csrf_headers, order_payload
 from tests.test_seller_website import create_website, make_seller
+from app.models import AuditLog
 
 
 def seller_with_site(client, seller_type="artisan", slug="trust-shop", stock=None):
@@ -56,6 +59,7 @@ def test_builtin_apps_trust_badge_and_public_product_identity(client):
     assert trust.status_code == 200, trust.text
     assert trust.json()["product"]["id"] == product["id"]
     assert trust.json()["seller"]["business_name"] == "Trust Shop"
+    assert "gstin" not in trust.json()["seller"]
     assert "evidence" not in trust.json()["records"][0]
 
     qr = client.get(f"/api/v1/public/trust/products/{trust_id}/qr.svg")
@@ -77,21 +81,146 @@ def test_verification_approval_and_seller_trust_page(client, db):
     request_id = submitted.json()["id"]
     decision = client.post(
         f"/api/v1/admin/verifications/{request_id}/decision",
-        json={"action": "approve"},
+        json={"action": "approve", "reason": "Review attempted without required evidence"},
         headers=admin_headers,
     )
-    assert decision.status_code == 200, decision.text
+    assert decision.status_code == 422, decision.text
+    assert "verify account contacts and scanned documents" in decision.json()["error"]["message"]
 
     ledger = client.get("/api/v1/admin/trust", headers=admin_headers)
     assert ledger.status_code == 200, ledger.text
-    assert any(row["event_type"] == "seller.verification" for row in ledger.json()["items"])
+    assert not any(row["event_type"] == "seller.verification" for row in ledger.json()["items"])
 
     public = client.get("/api/v1/trust/trust-shop")
     assert public.status_code == 200, public.text
     data = public.json()
     assert data["status"] == "active"
-    assert data["verification_status"] == "verified"
-    assert data["trust_ledger"]["verified"] is True
+    assert data["verification_status"] != "verified"
+    assert data["trust_ledger"]["verified"] is False
+    assert "gstin" not in data["trust_ledger"]
+    assert "open_reports" not in data
+    assert "resolved_reports" not in data
+
+
+def test_public_marketplace_responses_hide_private_seller_and_product_fields(client):
+    _, headers, product = seller_with_site(client, slug="privacy-shop")
+    updated_seller = client.patch(
+        "/api/v1/seller/profile",
+        headers=headers,
+        json={
+            "pincode": "500001",
+            "address": "Private business address",
+            "gstin": "36ABCDE1234F1Z5",
+            "pan": "ABCDE1234F",
+            "lat": 17.4,
+            "lng": 78.4,
+        },
+    )
+    assert updated_seller.status_code == 200, updated_seller.text
+    assert updated_seller.json()["gstin"] == "36ABCDE1234F1Z5"
+    assert updated_seller.json()["owner_name"]
+    updated_product = client.patch(
+        f"/api/v1/seller/products/{product['id']}",
+        headers=headers,
+        json={"gst_rate": 18, "hsn_code": "5208"},
+    )
+    assert updated_product.status_code == 200, updated_product.text
+
+    created_catalogue = client.post(
+        "/api/v1/seller/catalogues",
+        headers=headers,
+        json={
+            "name": "Privacy check catalogue",
+            "description": "Public products",
+            "is_public": True,
+            "product_ids": [product["id"]],
+        },
+    )
+    assert created_catalogue.status_code == 201, created_catalogue.text
+
+    seller_response = client.get("/api/v1/sellers/trust-shop")
+    assert seller_response.status_code == 200, seller_response.text
+    seller_data = seller_response.json()
+    for private_field in ("owner_name", "address", "pincode", "gstin", "pan", "lat", "lng", "status"):
+        assert private_field not in seller_data["seller"]
+    assert "open_reports" not in seller_data["stats"]
+    assert "phone" in seller_data["seller"]
+
+    site = client.get("/api/v1/public/sites/privacy-shop")
+    assert site.status_code == 200, site.text
+    for private_field in ("owner_name", "address", "pincode", "gstin", "pan", "lat", "lng", "status"):
+        assert private_field not in site.json()["seller"]
+    assert site.json()["website"]["contact_email"] == "trust@example.com"
+    assert "36ABCDE1234F1Z5" not in site.text
+    assert "stock_quantity" not in site.json()["products"][0]
+    assert "track_inventory" not in site.json()["products"][0]
+
+    public_product = client.get(f"/api/v1/products/{product['id']}")
+    assert public_product.status_code == 200, public_product.text
+    assert "gst_rate" not in public_product.json()
+    assert "hsn_code" not in public_product.json()
+    assert "stock_quantity" not in public_product.json()
+    assert "track_inventory" not in public_product.json()
+
+    public_catalogue = client.get(f"/api/v1/catalogues/{created_catalogue.json()['id']}")
+    assert public_catalogue.status_code == 200, public_catalogue.text
+    assert "gst_rate" not in public_catalogue.json()["products"][0]
+    assert "hsn_code" not in public_catalogue.json()["products"][0]
+
+
+def test_verification_proofs_require_owner_or_admin_access(client, db):
+    _, headers, _ = make_seller(client, "Proof Owner")
+    uploaded = client.post(
+        "/api/v1/uploads?folder=proofs",
+        headers=headers,
+        files={"file": ("identity.jpg", b"private verification image", "image/jpeg")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    storage_path = uploaded.json()["path"]
+    assert storage_path.startswith("/uploads/proofs/")
+    assert client.get(storage_path).status_code == 404
+
+    submitted = client.post(
+        "/api/v1/seller/verification",
+        headers=headers,
+        json={"business_type": "Proprietorship", "id_proof_path": storage_path},
+    )
+    assert submitted.status_code == 201, submitted.text
+    request = submitted.json()
+    assert request["id_proof_path"] == f"/seller/verification/{request['id']}/documents/identity"
+    owner_document = client.get(f"/api/v1{request['id_proof_path']}", headers=headers)
+    assert owner_document.status_code == 200, owner_document.text
+    assert owner_document.content == b"private verification image"
+    assert owner_document.headers["cache-control"] == "private, no-store"
+
+    _, other_headers, _ = make_seller(client, "Other Proof Owner")
+    assert client.get(f"/api/v1{request['id_proof_path']}", headers=other_headers).status_code == 404
+
+    admin = make_admin(db)
+    admin_headers = auth_headers(admin.id, "admin")
+    queue = client.get("/api/v1/admin/verifications?status=pending", headers=admin_headers)
+    assert queue.status_code == 200, queue.text
+    admin_path = queue.json()["items"][0]["id_proof_path"]
+    assert admin_path == f"/admin/verifications/{request['id']}/documents/identity"
+    admin_document = client.get(f"/api/v1{admin_path}", headers=admin_headers)
+    assert admin_document.status_code == 200
+    assert admin_document.content == b"private verification image"
+    assert db.query(AuditLog).filter(
+        AuditLog.action == "verification.document_accessed",
+        AuditLog.target_id == request["id"],
+    ).count() == 1
+    assert db.query(AuditLog).filter(
+        AuditLog.action == "admin.verification_document_accessed",
+        AuditLog.target_id == request["id"],
+    ).count() == 1
+
+    customer = register(client)
+    rejected_upload = client.post(
+        "/api/v1/uploads?folder=proofs",
+        headers=auth_headers(customer["id"]),
+        files={"file": ("identity.jpg", b"private verification image", "image/jpeg")},
+    )
+    assert rejected_upload.status_code == 403
 
 
 def test_checkout_apps_fee_verification_warranty_and_order_trust(client):
@@ -211,3 +340,195 @@ def test_developer_app_metadata_and_install_contract(client, db):
 
     public = client.get("/api/v1/public/sites/contract-shop").json()
     assert any(ext["app_slug"] == app["slug"] for ext in public["extensions"])
+
+
+def test_developer_enable_preserves_seller_role_and_test_store_isolation(client, db):
+    seller_user = register(
+        client,
+        email="seller-developer@example.com",
+        role="seller",
+        name="Seller Developer",
+        business_name="Seller Developer Shop",
+        phone="9000000101",
+    )
+    headers = auth_headers(seller_user["id"], "seller")
+    seller_before = client.get("/api/v1/seller/profile", headers=headers)
+    assert seller_before.status_code == 200, seller_before.text
+
+    enabled = client.post("/api/v1/developer/enable", headers=headers)
+    assert enabled.status_code == 200
+    assert enabled.json()["role"] == "seller"
+    assert enabled.json()["developer_enabled"] is True
+    current = client.get("/api/v1/auth/me", headers=headers).json()
+    assert current["user"]["role"] == "seller"
+    assert current["user"]["developer_enabled"] is True
+    assert client.get("/api/v1/seller/profile", headers=headers).status_code == 200
+
+    app_response = client.post(
+        "/api/v1/developer/apps",
+        json={"name": "Sandbox App", "scopes": ["catalogue:read"]},
+        headers=headers,
+    )
+    assert app_response.status_code == 201, app_response.text
+    app = app_response.json()
+    assert app["execution_mode"] == "external"
+
+    first = client.post(
+        "/api/v1/developer/test-stores",
+        json={"app_id": app["id"], "name": "First test store"},
+        headers=headers,
+    )
+    second = client.post(
+        "/api/v1/developer/test-stores",
+        json={"app_id": app["id"], "name": "Second test store"},
+        headers=headers,
+    )
+    assert first.status_code == second.status_code == 201
+    first_body, second_body = first.json(), second.json()
+    first_store = first_body["store"]
+    second_store = second_body["store"]
+    fixtures = first_store["fixture_data"]
+    assert fixtures["environment"] == "isolated_test_store"
+    assert fixtures["seller"]["id"] != second_store["fixture_data"]["seller"]["id"]
+    assert fixtures["products"][0]["variants"]
+    assert fixtures["products"][0]["inventory"]["stock_quantity"] == 25
+    assert fixtures["customers"] and fixtures["enquiries"] and fixtures["orders"]
+    assert fixtures["storefront"]["status"] == "published"
+    assert "credential_hash" not in first_store
+    assert first_body["test_credential"] != second_body["test_credential"]
+    stored = db.query(DeveloperTestStore).filter_by(id=first_store["id"]).one()
+    assert stored.credential_hash != first_body["test_credential"]
+    assert len(stored.credential_hash) == 64
+    assert db.query(Seller).filter_by(id=fixtures["seller"]["id"]).first() is None
+    assert db.query(Product).filter_by(id=fixtures["products"][0]["id"]).first() is None
+    assert db.query(User).filter_by(email=fixtures["customers"][0]["email"]).first() is None
+
+    wrong_store_key = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs",
+        json={"message": "wrong store"},
+        headers={"X-Test-Store-Key": second_body["test_credential"]},
+    )
+    assert wrong_store_key.status_code == 404
+
+    logged = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs",
+        json={"level": "info", "message": "connected to sandbox"},
+        headers={"X-Test-Store-Key": first_body["test_credential"]},
+    )
+    assert logged.status_code == 201, logged.text
+    assert client.get(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs", headers=headers
+    ).json()[0]["message"] == "connected to sandbox"
+    assert client.get(
+        f"/api/v1/developer/test-stores/{second_store['id']}/logs", headers=headers
+    ).json() == []
+
+    suspended = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/suspend", headers=headers
+    )
+    assert suspended.status_code == 200
+    suspended_credential = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs",
+        json={"message": "should be blocked"},
+        headers={"X-Test-Store-Key": first_body["test_credential"]},
+    )
+    assert suspended_credential.status_code == 403
+    resumed = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/resume", headers=headers
+    )
+    assert resumed.status_code == 200
+
+    reset = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/reset", headers=headers
+    )
+    assert reset.status_code == 200
+    rotated_credential = reset.json()["test_credential"]
+    assert rotated_credential != first_body["test_credential"]
+    rotated_old_credential = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs",
+        json={"message": "old credential after rotation"},
+        headers={"X-Test-Store-Key": first_body["test_credential"]},
+    )
+    assert rotated_old_credential.status_code == 404
+    assert client.get(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs", headers=headers
+    ).json() == []
+    assert client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs",
+        json={"message": "old credential"},
+        headers={"X-Test-Store-Key": first_body["test_credential"]},
+    ).status_code == 404
+    assert client.get(
+        f"/api/v1/developer/test-stores/{second_store['id']}", headers=headers
+    ).json()["fixture_data"] == second_store["fixture_data"]
+
+    other = register(client, email="other-developer@example.com")
+    other_headers = auth_headers(other["id"])
+    client.post("/api/v1/developer/enable", headers=other_headers)
+    assert client.get(
+        f"/api/v1/developer/test-stores/{first_store['id']}",
+        headers=other_headers,
+    ).status_code == 404
+
+    assert client.delete(
+        f"/api/v1/developer/test-stores/{first_store['id']}", headers=headers
+    ).status_code == 200
+    deleted_credential = client.post(
+        f"/api/v1/developer/test-stores/{first_store['id']}/logs",
+        json={"message": "credential after deletion"},
+        headers={"X-Test-Store-Key": rotated_credential},
+    )
+    assert deleted_credential.status_code == 404
+    assert db.query(DeveloperTestStoreLogRateLimit).filter_by(test_store_id=first_store["id"]).count() == 0
+    assert client.get(
+        f"/api/v1/developer/test-stores/{first_store['id']}", headers=headers
+    ).status_code == 404
+    assert client.get("/api/v1/seller/profile", headers=headers).status_code == 200
+
+
+def test_test_store_log_ingestion_has_shared_database_rate_limit(client, db, monkeypatch):
+    seller_user = register(
+        client,
+        email="rate-limited-dev@example.com",
+        role="seller",
+        name="Rate Limited Developer",
+        business_name="Rate Limited Shop",
+        phone="9000000102",
+    )
+    headers = auth_headers(seller_user["id"], "seller")
+    client.post("/api/v1/developer/enable", headers=headers)
+    app_response = client.post(
+        "/api/v1/developer/apps",
+        json={"name": "Rate Limit App", "scopes": ["catalogue:read"]},
+        headers=headers,
+    )
+    assert app_response.status_code == 201, app_response.text
+    store_response = client.post(
+        "/api/v1/developer/test-stores",
+        json={"app_id": app_response.json()["id"]},
+        headers=headers,
+    )
+    assert store_response.status_code == 201, store_response.text
+    store = store_response.json()["store"]
+    credential = store_response.json()["test_credential"]
+    monkeypatch.setattr(settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(settings, "test_store_log_requests_per_minute", 2)
+
+    for message in ("first", "second"):
+        accepted = client.post(
+            f"/api/v1/developer/test-stores/{store['id']}/logs",
+            json={"message": message},
+            headers={"X-Test-Store-Key": credential},
+        )
+        assert accepted.status_code == 201, accepted.text
+
+    limited = client.post(
+        f"/api/v1/developer/test-stores/{store['id']}/logs",
+        json={"message": "third"},
+        headers={"X-Test-Store-Key": credential},
+    )
+    assert limited.status_code == 429
+    assert 1 <= int(limited.headers["Retry-After"]) <= 60
+    assert limited.json()["error"]["code"] == "rate_limited"
+    assert len(client.get(f"/api/v1/developer/test-stores/{store['id']}/logs", headers=headers).json()) == 2
+    assert db.query(DeveloperTestStoreLogRateLimit).filter_by(test_store_id=store["id"]).one().request_count == 3

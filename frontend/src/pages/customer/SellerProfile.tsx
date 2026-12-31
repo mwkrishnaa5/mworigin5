@@ -12,7 +12,7 @@ import { useApi } from '../../lib/useApi'
 interface SellerResponse {
   seller: Seller
   website: SellerWebsite | null
-  stats: { product_count: number; catalogue_count: number; open_reports: number; member_since: string }
+  stats: { product_count: number; catalogue_count: number; member_since: string }
 }
 
 export default function SellerProfile() {
@@ -60,7 +60,7 @@ export default function SellerProfile() {
                 <span>·</span>
                 <span>{seller.city}{seller.state ? `, ${seller.state}` : ''}</span>
                 <span>·</span>
-                <span>On MinuteWay since {formatDate(seller.created_at)}</span>
+                <span>On Mworigin since {formatDate(seller.created_at)}</span>
               </div>
               <VerifiedBadge seller={seller} />
             </div>
@@ -74,7 +74,7 @@ export default function SellerProfile() {
             {whatsapp ? (
               <a
                 className="btn btn-primary"
-                href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hello ${seller.business_name}, I found your business on MinuteWay.`)}`}
+                href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hello ${seller.business_name}, I found your business on Mworigin.`)}`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -98,7 +98,6 @@ export default function SellerProfile() {
         <div className="row small muted mt-2">
           {data.website ? <a className="link" href={`/site/${data.website.slug}`} target="_blank" rel="noreferrer">Seller website</a> : null}
           {seller.website_url ? <a className="link" href={seller.website_url} target="_blank" rel="noreferrer">External website</a> : null}
-          {seller.gstin ? <span>GSTIN {seller.gstin}</span> : null}
           {seller.year_established ? <span>Established {seller.year_established}</span> : null}
           {seller.employees ? <span>{seller.employees} employees</span> : null}
         </div>

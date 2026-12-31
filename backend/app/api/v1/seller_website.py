@@ -86,6 +86,8 @@ def create_website(
         raise Conflict("That website URL is already taken")
     if payload.mode == "external" and payload.external_url and not payload.external_url.startswith(("http://", "https://")):
         raise ValidationError("External website URL must start with http:// or https://")
+    if not payload.accept_cod and not payload.upi_id and not payload.manual_payment_instructions.strip():
+        raise ValidationError("Enable COD or configure UPI or manual payment instructions")
     website = SellerWebsite(
         seller_id=seller.id,
         name=payload.name.strip(),
@@ -94,6 +96,9 @@ def create_website(
         mode=payload.mode,
         accept_orders=payload.accept_orders,
         require_login=payload.require_login,
+        accept_cod=payload.accept_cod,
+        upi_id=payload.upi_id,
+        manual_payment_instructions=payload.manual_payment_instructions.strip(),
         external_url=payload.external_url.strip(),
         checkout_url=payload.checkout_url.strip(),
         checkout_label=payload.checkout_label.strip() or "Buy on seller website",
@@ -129,6 +134,17 @@ def update_website(
     if data.get("mode") == "external" and data.get("external_url"):
         if not data["external_url"].startswith(("http://", "https://")):
             raise ValidationError("External website URL must start with http:// or https://")
+    accept_cod = data.get("accept_cod")
+    if accept_cod is None:
+        accept_cod = website.accept_cod
+    upi_id = data.get("upi_id")
+    if upi_id is None:
+        upi_id = website.upi_id
+    payment_instructions = data.get("manual_payment_instructions")
+    if payment_instructions is None:
+        payment_instructions = website.manual_payment_instructions
+    if not accept_cod and not upi_id and not payment_instructions.strip():
+        raise ValidationError("Enable COD or configure UPI or manual payment instructions")
     for field in (
         "name",
         "slug",
@@ -136,6 +152,9 @@ def update_website(
         "mode",
         "accept_orders",
         "require_login",
+        "accept_cod",
+        "upi_id",
+        "manual_payment_instructions",
         "external_url",
         "checkout_url",
         "checkout_label",

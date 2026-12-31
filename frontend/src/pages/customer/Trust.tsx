@@ -16,6 +16,9 @@ function RecordList({ records }: { records: PublicTrustRecord[] }) {
           <div>
             <strong>{record.title || titleCase(record.event_type)}</strong>
             <div className="small muted">{record.summary}</div>
+            {record.evidence_label ? (
+              <div className="small muted">Evidence: {record.evidence_label}</div>
+            ) : null}
             <div className="small muted">Record {record.public_id} · {formatDate(record.created_at)}</div>
           </div>
         </div>
@@ -42,7 +45,7 @@ function TrustShell({
       <div className="trust-hero">
         <span className={`trust-seal ${status === 'verified' ? 'verified' : ''}`}>✓</span>
         <div>
-          <span className="eyebrow">MinuteWay trust ledger</span>
+          <span className="eyebrow">Mworigin trust ledger</span>
           <h1>{title}</h1>
           <p>{subtitle}</p>
           <div className="row">
@@ -52,7 +55,7 @@ function TrustShell({
         </div>
       </div>
       {children}
-      <p className="small muted">This page is generated from a verifiable MinuteWay trust record. It is not a seller-editable claim.</p>
+      <p className="small muted">This page is generated from a verifiable Mworigin trust record. It is not a seller-editable claim.</p>
     </div>
   )
 }
@@ -109,9 +112,9 @@ export function SellerTrustPage() {
       <div className="trust-hero">
         <span className={`trust-seal ${ledger.verified ? 'verified' : ''}`}>✓</span>
         <div>
-          <span className="eyebrow">MinuteWay trust ledger</span>
+          <span className="eyebrow">Mworigin trust ledger</span>
           <h1>{ledger.label}</h1>
-          <p>{ledger.verified ? 'This business identity has been reviewed by MinuteWay.' : 'This business has not completed identity verification yet.'}</p>
+          <p>{ledger.verified ? 'This business identity has been reviewed by Mworigin.' : 'This business has not completed identity verification yet.'}</p>
           <div className="row">
             <span className={`badge ${ledger.verified ? 'badge-teal' : 'badge-orange'}`}>{titleCase(data.verification_status)}</span>
             <span className="badge">Member since {formatDate(data.member_since)}</span>
@@ -141,7 +144,7 @@ export function SellerTrustPage() {
           <Link className="btn btn-ghost mt-2" to={`/sellers/${slug}`}>View seller profile</Link>
         </div>
       </div>
-      <p className="small muted">This page is generated from MinuteWay trust records. Sellers cannot edit these counts directly.</p>
+      <p className="small muted">This page is generated from Mworigin trust records. Sellers cannot edit these counts directly.</p>
     </div>
   )
 }

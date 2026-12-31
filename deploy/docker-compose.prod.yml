@@ -1,4 +1,32 @@
 services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      app:
+        ipv4_address: 172.31.240.6
+
+  clamav:
+    image: clamav/clamav:1.4
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "clamdscan --ping 1 >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 5
+    networks:
+      app:
+        ipv4_address: 172.31.240.8
+
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -13,6 +41,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    networks:
+      app:
+        ipv4_address: 172.31.240.5
 
   backend:
     build: ../backend
@@ -21,24 +52,95 @@ services:
       ENVIRONMENT: production
       DEBUG: "false"
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      BUSINESS_DATA_ENCRYPTION_KEY: ${BUSINESS_DATA_ENCRYPTION_KEY:?set BUSINESS_DATA_ENCRYPTION_KEY in .env}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-minuteway}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-minuteway}
       CORS_ORIGINS: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
       COOKIE_SECURE: "true"
       REQUIRE_EXTERNAL_ORDER_SIGNATURE: "true"
+      TRUSTED_PROXY_CIDRS: 172.31.240.2/32,172.31.240.3/32
+      REDIS_URL: redis://redis:6379/0
       UPLOAD_DIR: /app/uploads
       RATE_LIMIT_ENABLED: "true"
+      SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST in .env}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@minuteway.example.com}
+      SMS_PROVIDER_URL: ${SMS_PROVIDER_URL:?set SMS_PROVIDER_URL in .env}
+      SMS_PROVIDER_TOKEN: ${SMS_PROVIDER_TOKEN:?set SMS_PROVIDER_TOKEN in .env}
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
+      GST_PROVIDER_NAME: ${GST_PROVIDER_NAME:-}
+      GST_PROVIDER_URL: ${GST_PROVIDER_URL:-}
+      GST_PROVIDER_API_KEY: ${GST_PROVIDER_API_KEY:-}
     volumes:
       - ../data/uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      clamav:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: 172.31.240.4
+
+  worker:
+    build: ../backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.runner"]
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      BUSINESS_DATA_ENCRYPTION_KEY: ${BUSINESS_DATA_ENCRYPTION_KEY:?set BUSINESS_DATA_ENCRYPTION_KEY in .env}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-minuteway}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-minuteway}
+      CORS_ORIGINS: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      COOKIE_SECURE: "true"
+      TRUSTED_PROXY_CIDRS: 172.31.240.2/32,172.31.240.3/32
+      REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /app/uploads
+      RATE_LIMIT_ENABLED: "true"
+      SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST in .env}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@minuteway.example.com}
+      SMS_PROVIDER_URL: ${SMS_PROVIDER_URL:?set SMS_PROVIDER_URL in .env}
+      SMS_PROVIDER_TOKEN: ${SMS_PROVIDER_TOKEN:?set SMS_PROVIDER_TOKEN in .env}
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
+      GST_PROVIDER_NAME: ${GST_PROVIDER_NAME:-}
+      GST_PROVIDER_URL: ${GST_PROVIDER_URL:-}
+      GST_PROVIDER_API_KEY: ${GST_PROVIDER_API_KEY:-}
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - ../data/uploads:/app/uploads
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: 172.31.240.7
 
   frontend:
     build: ../frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: 172.31.240.3
 
   caddy:
     image: caddy:2-alpine
@@ -54,7 +156,17 @@ services:
       - caddy_config:/config
     depends_on:
       - frontend
+    networks:
+      app:
+        ipv4_address: 172.31.240.2
 
 volumes:
   caddy_data:
   caddy_config:
+  redis_data:
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: 172.31.240.0/24

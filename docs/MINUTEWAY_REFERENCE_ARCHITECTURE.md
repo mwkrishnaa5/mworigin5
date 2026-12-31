@@ -2,7 +2,7 @@
 
 MinuteWay is a modular monolith with these connected experiences:
 
-- **Marketplace**: discovery, enquiry, checkout and customer order tracking.
+- **Marketplace**: discovery and seller-scoped enquiries. Checkout and order tracking are owned by seller websites or supplier handoffs.
 - **Brand Studio**: brand identity, storefront, products, campaigns and creator partnerships.
 - **Seller Workspace**: CRM, fulfilment, inventory, analytics, integrations and settings.
 
@@ -21,7 +21,7 @@ MinuteWay is a modular monolith with these connected experiences:
 ## Rules
 
 1. Brand Studio reuses Seller products and Seller website records.
-2. Marketplace, website, social and external checkout orders use the central `Order` domain.
+2. Seller-website and external supplier checkout orders use the central `Order` domain; marketplace discovery creates enquiries, not platform orders.
 3. Seller ownership is enforced for every seller query.
 4. Channel attribution is retained on the enquiry or order source field.
 5. Customer matching is explicit and verified; no automatic merge based on name.

@@ -370,3 +370,307 @@ def test_guest_order_appears_after_customer_registers(client):
     history = client.get("/api/v1/account/orders", headers=customer_headers)
     assert history.status_code == 200, history.text
     assert history.json()["total"] == 1
+
+
+def test_seller_configured_upi_reference_requires_reconciliation(client):
+    _, seller_headers, product = setup_shop(client, slug="shop-upi", stock=5)
+    configured = client.patch(
+        "/api/v1/seller/website",
+        json={"accept_cod": False, "upi_id": "orders@phonepe"},
+        headers=seller_headers,
+    )
+    assert configured.status_code == 200, configured.text
+
+    placed = client.post(
+        "/api/v1/public/sites/shop-upi/orders",
+        json={**order_payload(product["id"], 1), "payment_method": "upi"},
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+    assert order["payment_status"] == "pending"
+    assert placed.headers["cache-control"] == "private, no-store"
+    assert client.get(f"/api/v1/public/orders/{order['public_token']}").headers["cache-control"] == "private, no-store"
+
+    unconfigured_cod = client.post(
+        "/api/v1/public/sites/shop-upi/orders",
+        json=order_payload(product["id"], 1),
+        headers=csrf_headers(client),
+    )
+    assert unconfigured_cod.status_code == 422
+
+    premature = client.post(
+        f"/api/v1/seller/orders/{order['id']}/payment-confirm",
+        headers=seller_headers,
+    )
+    assert premature.status_code == 422
+
+    direct_mark = client.patch(
+        f"/api/v1/seller/orders/{order['id']}",
+        json={"payment_status": "paid"},
+        headers=seller_headers,
+    )
+    assert direct_mark.status_code == 422
+    assert client.get(f"/api/v1/public/orders/{order['public_token']}").json()["order"]["payment_status"] == "pending"
+
+    submitted = client.post(
+        f"/api/v1/public/orders/{order['public_token']}/payment-reference",
+        json={"reference": "UPI-UTR-992381"},
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["order"]["payment_status"] == "verification_pending"
+
+    confirmed = client.post(
+        f"/api/v1/seller/orders/{order['id']}/payment-confirm",
+        headers=seller_headers,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["payment_status"] == "paid"
+    assert confirmed.json()["payment_reference"] == "UPI-UTR-992381"
+    invoice = client.get(f"/api/v1/public/orders/{order['public_token']}/invoice")
+    assert "UPI transfer" in invoice.text
+    assert "Paid" in invoice.text
+
+
+def test_product_checkout_link_returns_current_price_and_enforces_moq(client):
+    _, seller_headers, _product = setup_shop(client, slug="shop-product-link", stock=10)
+    product = create_product(
+        client,
+        seller_headers,
+        name="Link-only product",
+        price_paise=42000,
+        moq=3,
+    )
+    too_few = client.get(
+        f"/api/v1/public/sites/shop-product-link/checkout?product_id={product['id']}&quantity=2"
+    )
+    assert too_few.status_code == 422
+
+    checkout = client.get(
+        f"/api/v1/public/sites/shop-product-link/checkout?product_id={product['id']}&quantity=3"
+    )
+    assert checkout.status_code == 200, checkout.text
+    item = checkout.json()["items"][0]
+    assert item["product_id"] == product["id"]
+    assert item["quantity"] == 3
+    assert item["unit_price_paise"] == 42000
+    assert item["moq"] == 3
+
+    repriced = client.patch(
+        f"/api/v1/seller/products/{product['id']}",
+        json={"price_paise": 43000},
+        headers=seller_headers,
+    )
+    assert repriced.status_code == 200, repriced.text
+    stale_price = client.post(
+        "/api/v1/public/sites/shop-product-link/orders",
+        json={
+            **order_payload(product["id"], 3),
+            "items": [{
+                "product_id": product["id"],
+                "quantity": 3,
+                "expected_unit_price_paise": 42000,
+            }],
+        },
+        headers=csrf_headers(client),
+    )
+    assert stale_price.status_code == 422
+    assert "changed. refresh checkout" in stale_price.text.lower()
+
+    order = client.post(
+        "/api/v1/public/sites/shop-product-link/orders",
+        json=order_payload(product["id"], 2),
+        headers=csrf_headers(client),
+    )
+    assert order.status_code == 422
+
+
+def test_customer_delivery_confirmation_does_not_mark_cod_paid(client, db):
+    _, seller_headers, product = setup_shop(client, slug="shop-cod-confirm", stock=5)
+    placed = client.post(
+        "/api/v1/public/sites/shop-cod-confirm/orders",
+        json=order_payload(product["id"], 1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+
+    seller_delivered_early = client.post(
+        f"/api/v1/seller/orders/{order['id']}/payment-confirm",
+        headers=seller_headers,
+    )
+    assert seller_delivered_early.status_code == 422
+
+    shipped = client.patch(
+        f"/api/v1/seller/orders/{order['id']}",
+        json={"status": "shipped", "courier": "India Post", "tracking_number": "AB123"},
+        headers=seller_headers,
+    )
+    assert shipped.status_code == 200, shipped.text
+    delivered = client.post(f"/api/v1/public/orders/{order['public_token']}/delivery-confirmation")
+    assert delivered.status_code == 200, delivered.text
+    assert delivered.json()["order"]["status"] == "delivered"
+    assert delivered.json()["order"]["payment_status"] == "cod_pending"
+
+    payment = client.post(
+        f"/api/v1/seller/orders/{order['id']}/payment-confirm",
+        headers=seller_headers,
+    )
+    assert payment.status_code == 200, payment.text
+    assert payment.json()["payment_status"] == "paid"
+    assert payment.json()["events"][-1]["event_type"] == "payment.confirmed"
+
+    from app.models import TrustRecord
+
+    payment_records = (
+        db.query(TrustRecord)
+        .filter(
+            TrustRecord.subject_type == "payment",
+            TrustRecord.subject_id == order["id"],
+        )
+        .all()
+    )
+    assert any(
+        record.event_type == "payment.seller_confirmed"
+        and record.status == "pending"
+        and record.evidence.get("evidence_source") == "seller_reported"
+        and record.evidence.get("independent_verification") is False
+        for record in payment_records
+    )
+    assert not any(record.event_type == "payment.captured" for record in payment_records)
+
+
+def test_customer_complaint_evidence_is_private_and_seller_scoped(client):
+    _, seller_headers, product = setup_shop(client, slug="shop-complaints", stock=5)
+    placed = client.post(
+        "/api/v1/public/sites/shop-complaints/orders",
+        json=order_payload(product["id"], 1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+
+    complaint = client.post(
+        f"/api/v1/public/orders/{order['public_token']}/complaints",
+        data={"category": "damaged", "description": "The parcel arrived with a broken outer seal."},
+        files=[("evidence_files", ("unboxing.png", b"private-evidence", "image/png"))],
+    )
+    assert complaint.status_code == 201, complaint.text
+    complaint_body = complaint.json()
+    assert complaint_body["status"] == "open"
+    evidence_url = complaint_body["evidence_urls"][0]
+    evidence = client.get(evidence_url)
+    assert evidence.status_code == 200
+    assert evidence.content == b"private-evidence"
+    assert evidence.headers["cache-control"] == "private, no-store"
+
+    track = client.get(f"/api/v1/public/orders/{order['public_token']}")
+    assert track.status_code == 200
+    assert track.json()["order"]["complaints"][0]["id"] == complaint_body["id"]
+
+    other_user = register(
+        client,
+        role="seller",
+        business_name="Other Seller",
+        city="Pune",
+    )
+    other_headers = auth_headers(other_user["id"], "seller")
+    denied = client.patch(
+        f"/api/v1/seller/orders/{order['id']}/complaints/{complaint_body['id']}",
+        json={"status": "resolved", "resolution_note": "Closed"},
+        headers=other_headers,
+    )
+    assert denied.status_code == 404
+
+    reviewed = client.patch(
+        f"/api/v1/seller/orders/{order['id']}/complaints/{complaint_body['id']}",
+        json={"status": "under_review", "resolution_note": "We are checking the packing record."},
+        headers=seller_headers,
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["complaints"][0]["status"] == "under_review"
+    assert reviewed.json()["complaints"][0]["resolution_note"] == "We are checking the packing record."
+
+
+def test_end_to_end_seller_checkout_payment_invoice_and_delivery_complaint(client):
+    _seller_user, seller_headers, product = setup_shop(
+        client,
+        slug="shop-full-journey",
+        stock=4,
+    )
+    configured = client.patch(
+        "/api/v1/seller/website",
+        json={"accept_cod": False, "upi_id": "journey@upi"},
+        headers=seller_headers,
+    )
+    assert configured.status_code == 200, configured.text
+
+    product_link = client.get(
+        f"/api/v1/public/sites/shop-full-journey/checkout?product_id={product['id']}&quantity=1"
+    )
+    assert product_link.status_code == 200
+    assert product_link.json()["seller"]["business_name"] == "Order Shop"
+
+    placed = client.post(
+        "/api/v1/public/sites/shop-full-journey/orders",
+        json={**order_payload(product["id"], 1), "payment_method": "upi"},
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+    token = order["public_token"]
+    assert order["payment_status"] == "pending"
+
+    submitted = client.post(
+        f"/api/v1/public/orders/{token}/payment-reference",
+        json={"reference": "TEST-UTR-551209"},
+    )
+    assert submitted.status_code == 200
+    confirmed_payment = client.post(
+        f"/api/v1/seller/orders/{order['id']}/payment-confirm",
+        headers=seller_headers,
+    )
+    assert confirmed_payment.status_code == 200
+    assert confirmed_payment.json()["payment_status"] == "paid"
+
+    invoice = client.get(f"/api/v1/public/orders/{token}/invoice")
+    assert invoice.status_code == 200
+    assert order["number"] in invoice.text
+    assert "UPI transfer" in invoice.text
+    assert "Paid" in invoice.text
+
+    dispatched = client.patch(
+        f"/api/v1/seller/orders/{order['id']}",
+        json={
+            "status": "shipped",
+            "courier": "Test Courier",
+            "tracking_number": "TEST-AWB-1001",
+            "tracking_url": "https://tracking.example.test/TEST-AWB-1001",
+        },
+        headers=seller_headers,
+    )
+    assert dispatched.status_code == 200
+    tracking = client.get(f"/api/v1/public/orders/{token}")
+    assert tracking.status_code == 200
+    assert tracking.json()["order"]["tracking_number"] == "TEST-AWB-1001"
+
+    delivery = client.post(f"/api/v1/public/orders/{token}/delivery-confirmation")
+    assert delivery.status_code == 200
+    assert delivery.json()["order"]["status"] == "delivered"
+    assert delivery.json()["order"]["payment_status"] == "paid"
+
+    complaint = client.post(
+        f"/api/v1/public/orders/{token}/complaints",
+        data={"category": "other", "description": "The package was delivered later than promised."},
+        files=[("evidence_files", ("parcel.png", b"test-only-image", "image/png"))],
+    )
+    assert complaint.status_code == 201, complaint.text
+    complaint_id = complaint.json()["id"]
+    assert client.get(complaint.json()["evidence_urls"][0]).status_code == 200
+    resolved = client.patch(
+        f"/api/v1/seller/orders/{order['id']}/complaints/{complaint_id}",
+        json={"status": "resolved", "resolution_note": "We reviewed the shipment details with the buyer."},
+        headers=seller_headers,
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["complaints"][0]["status"] == "resolved"

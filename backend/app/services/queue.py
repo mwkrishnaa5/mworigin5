@@ -4,6 +4,8 @@ import queue
 import threading
 
 from app.core.config import settings
+from app.core.errors import ServiceUnavailable
+from redis.exceptions import RedisError
 
 logger = logging.getLogger(__name__)
 _memory_queue: "queue.Queue[str]" = queue.Queue()
@@ -52,7 +54,9 @@ def enqueue(task: str, payload: dict) -> None:
             client = redis.Redis.from_url(settings.redis_url)
             client.rpush("mw:tasks", message)
             return
-        except Exception:
-            logger.exception("Redis enqueue failed; falling back to in-process queue")
+        except RedisError as exc:
+            logger.exception("Redis enqueue failed")
+            if settings.environment.strip().lower() in {"prod", "production"}:
+                raise ServiceUnavailable("Background task queue is temporarily unavailable") from exc
     _ensure_memory_worker()
     _memory_queue.put(message)

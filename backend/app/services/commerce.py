@@ -11,6 +11,7 @@ from app.models import (
     ExternalCheckoutReferral,
     InventoryMovement,
     Order,
+    OrderComplaint,
     OrderEvent,
     OrderItem,
     Product,
@@ -19,7 +20,7 @@ from app.models import (
     SellerWebsite,
     SiteVisit,
 )
-from app.schemas.models import OrderOut, PublicOrderOut
+from app.schemas.models import OrderComplaintOut, OrderOut, PublicOrderOut
 from app.services import apps as app_service
 from app.services import webhooks
 from app.services.trust_engine import ensure_product_identity, record_order_created
@@ -55,6 +56,29 @@ def order_out(db: Session, order: Order, include_events: bool = True) -> OrderOu
             .order_by(OrderEvent.created_at)
             .all()
         )
+    complaint_rows = (
+        db.query(OrderComplaint)
+        .filter(OrderComplaint.order_id == order.id)
+        .order_by(OrderComplaint.created_at)
+        .all()
+    )
+    data.complaints = [
+        OrderComplaintOut(
+            id=row.id,
+            order_id=row.order_id,
+            category=row.category,
+            description=row.description,
+            status=row.status,
+            resolution_note=row.resolution_note,
+            evidence_urls=[
+                f"/api/v1/public/orders/{order.public_token}/complaints/{row.id}/evidence/{index}"
+                for index, _key in enumerate(row.evidence_keys or [])
+            ],
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
+        for row in complaint_rows
+    ]
     return data
 
 
@@ -124,6 +148,13 @@ def invoice_html(db: Session, order: Order) -> str:
             + (f"<br><a href=\"{html.escape(order.tracking_url)}\">Track parcel</a>" if order.tracking_url else "")
             + "</div>"
         )
+    payment_label = {
+        "cod": "Cash on delivery",
+        "upi": "UPI transfer",
+        "manual": "Seller-configured manual payment",
+        "online": "Seller-confirmed payment",
+        "external": "Supplier payment",
+    }.get(order.payment_method, "Seller payment")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Invoice {html.escape(order.number)}</title>
@@ -145,7 +176,7 @@ th{{background:#f7f7f7;color:#777}}td:last-child,th:last-child{{text-align:right
 <div class="box"><div class="row"><span>Subtotal</span><strong>{_inr(order.subtotal_paise)}</strong></div>
 <div class="row"><span>Shipping</span><strong>{_inr(order.shipping_paise) if order.shipping_paise else 'Seller will confirm'}</strong></div>
 <div class="row total"><span>Total</span><span>{_inr(order.total_paise)}</span></div>
-<div class="row muted"><span>Payment</span><span>{'Cash on delivery' if order.payment_method == 'cod' else 'Online'} · {html.escape(order.payment_status.replace('_', ' ').title())}</span></div></div>
+<div class="row muted"><span>Payment</span><span>{html.escape(payment_label)} · {html.escape(order.payment_status.replace('_', ' ').title())}</span></div></div>
 {courier}
 <p class="muted" style="margin-top:20px">This invoice is issued by the seller. MinuteWay provides the storefront and order-tracking tools. Questions? Contact {seller_name}{(' on ' + html.escape(seller.phone)) if seller and seller.phone else ''}.</p>
 <button class="print" onclick="window.print()">Print / save as PDF</button>
@@ -189,14 +220,27 @@ def checkout_from_handoff(db: Session, website: SellerWebsite, token: str):
                 "quantity": row.quantity,
                 "unit_price_paise": product.price_paise,
                 "image_path": _product_image(db, product.id),
+                "moq": product.moq,
             }
         )
     return handoff, enquiry, items
 
 
 def place_order(db: Session, website: SellerWebsite, payload, user_id: str | None):
+    if website.mode != "minuteway":
+        raise ValidationError("This website uses the seller's external checkout")
     if not website.accept_orders:
         raise ValidationError("This seller is not accepting orders on the website yet")
+    if payload.payment_method == "cod" and not website.accept_cod:
+        raise ValidationError("This seller is not accepting cash on delivery")
+    if payload.payment_method == "upi" and not website.upi_id:
+        raise ValidationError("This seller has not configured UPI payments")
+    if payload.payment_method == "manual" and not website.manual_payment_instructions:
+        raise ValidationError("This seller has not configured manual payment instructions")
+    if payload.payment_method == "online" and not (
+        website.upi_id or website.manual_payment_instructions
+    ):
+        raise ValidationError("This seller has not configured a payment method")
     if website.require_login and not user_id:
         raise Forbidden("Sign in to place this order")
     seller = db.get(Seller, website.seller_id)
@@ -225,8 +269,24 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
     if missing:
         raise ValidationError("Some products are no longer available", {"product_ids": sorted(missing)})
 
+    for row in payload.items:
+        product = products[row.product_id]
+        if (
+            row.expected_unit_price_paise is not None
+            and row.expected_unit_price_paise != product.price_paise
+        ):
+            raise ValidationError(
+                f"The price for {product.name} changed. Refresh checkout and review the new total.",
+                {"product_id": product.id, "current_price_paise": product.price_paise},
+            )
+
     for product_id, quantity in quantities.items():
         product = products[product_id]
+        if quantity < product.moq:
+            raise ValidationError(
+                f"Order quantity for {product.name} must be at least {product.moq} {product.unit}(s)",
+                {"product_id": product.id, "minimum": product.moq},
+            )
         if product.track_inventory and quantity > product.stock_quantity:
             raise ValidationError(
                 f"Only {product.stock_quantity} {product.unit}(s) of {product.name} are in stock",

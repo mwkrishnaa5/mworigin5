@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Avatar, ErrorNote, PageLoader } from '../../components/ui'
 import { useAuth } from '../../lib/auth'
+import { safeInternalPath } from '../../lib/navigation'
 import type { PublicWebsite } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
 
@@ -15,8 +16,7 @@ export default function SiteLogin() {
   const [form, setForm] = useState({ email: '', password: '', name: '', phone: '' })
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
-  const requestedNext = params.get('next') || (slug ? `/site/${slug}` : '/')
-  const next = requestedNext.startsWith('/') && !requestedNext.startsWith('//') ? requestedNext : (slug ? `/site/${slug}` : '/')
+  const next = safeInternalPath(params.get('next'), slug ? `/site/${slug}` : '/')
 
   useEffect(() => {
     if (!user) return
@@ -62,7 +62,7 @@ export default function SiteLogin() {
   if (error || !data) return <div className="container section"><ErrorNote message={error ?? 'Website not found'} /></div>
 
   const { website, seller } = data
-  const primary = website.theme?.primary_color || '#143c6b'
+  const primary = website.theme?.primary_color || '#0064d2'
 
   if (user) {
     return (
@@ -96,7 +96,7 @@ export default function SiteLogin() {
         </div>
         <p className="muted">
           Create a customer account on this website so your order, tracking updates and support history stay in one place.
-          Payment and delivery are handled by {seller.business_name}, not by MinuteWay.
+          Payment and delivery are handled by {seller.business_name}, not by Mworigin.
         </p>
 
         <div className="tabs">

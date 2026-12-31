@@ -18,10 +18,9 @@ interface WorkspaceNotification {
 export function Logo({ light = false }: { light?: boolean }) {
   return (
     <Link to="/" className={light ? 'brand brand-light' : 'brand'}>
-      <span className="brand-mark">MW</span>
+      <img className="brand-mark" src="/mworigin-infinity.svg" alt="" aria-hidden="true" />
       <span className="brand-word">
-        Minute<span>Way</span>
-        <small>Discover. Connect. Trust.</small>
+        <span className="brand-wordmark brand-origin" aria-label="Origin">Origin</span>
       </span>
     </Link>
   )
@@ -29,6 +28,7 @@ export function Logo({ light = false }: { light?: boolean }) {
 
 export function PublicLayout() {
   const { user, seller, logout } = useAuth()
+  const isCustomer = user?.role === 'customer'
   const basket = useBasket()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
@@ -39,7 +39,7 @@ export function PublicLayout() {
           <div className="container im-topbar-inner">
             <span>India&apos;s B2B marketplace for local suppliers</span>
             <div className="im-top-links">
-              <Link to="/sell">Sell on MinuteWay</Link>
+              {!isCustomer ? <Link to="/sell">Sell on Mworigin</Link> : null}
               <Link to="/brand/login">Brand Platform</Link>
               <Link to="/resources">Business guides</Link>
               <Link to="/about">About</Link>
@@ -80,10 +80,12 @@ export function PublicLayout() {
             ) : null}
             {user ? (
               <>
-                {seller ? <Link className="im-action" to="/seller">Seller Dashboard</Link> : null}
+                {!isCustomer && seller ? <Link className="im-action" to="/seller">Seller Dashboard</Link> : null}
                 <Link className="im-action" to="/brand">Brand Workspace</Link>
                 {user.role === 'admin' ? <Link className="im-action" to="/admin">Admin</Link> : null}
-                {user.role === 'developer' ? <Link className="im-action" to="/developer">Developer</Link> : null}
+                {user.developer_enabled || user.role === 'developer' || user.role === 'admin'
+                  ? <Link className="im-action" to="/developer">Developer</Link>
+                  : null}
                 {user.role === 'customer' && user.account_type === 'customer' ? (
                   <>
                     <Link className="im-get-price" to="/account/requirements">Get Best Price</Link>
@@ -127,8 +129,8 @@ export function PublicLayout() {
                 manufacturers and artisans, then talk to them directly.
               </p>
               <div className="disclaimer" style={{ marginTop: '1rem' }}>
-                MinuteWay is a discovery and enquiry platform. When a seller enables orders on their
-                MinuteWay website, checkout, payment and delivery stay between you and that seller.
+                Mworigin is a discovery and enquiry platform. When a seller enables orders on their
+                Mworigin website, checkout, payment and delivery stay between you and that seller.
               </div>
             </div>
             <div>
@@ -139,12 +141,14 @@ export function PublicLayout() {
               <Link to="/discover?verified=true">Verified sellers</Link>
               <Link to="/apps">App marketplace</Link>
             </div>
-            <div>
-              <h4>For sellers</h4>
-              <Link to="/sell">Open a shop</Link>
-              <Link to="/seller">Seller dashboard</Link>
-              <Link to="/auth?mode=register&role=seller">Create seller account</Link>
-            </div>
+            {!isCustomer ? (
+              <div>
+                <h4>For sellers</h4>
+                <Link to="/sell">Open a shop</Link>
+                <Link to="/seller">Seller dashboard</Link>
+                <Link to="/auth?mode=register&role=seller">Create seller account</Link>
+              </div>
+            ) : null}
             <div>
               <h4>Workspaces</h4>
               <Link to="/brand/login">Brand Platform</Link>
@@ -154,7 +158,7 @@ export function PublicLayout() {
             </div>
             <div>
               <h4>Company</h4>
-              <Link to="/about">About MinuteWay</Link>
+              <Link to="/about">About Mworigin</Link>
               <Link to="/resources">Business guides</Link>
               <Link to="/contact">Contact</Link>
               <Link to="/privacy">Privacy policy</Link>
@@ -162,8 +166,8 @@ export function PublicLayout() {
             </div>
           </div>
           <div className="footer-bottom">
-            <span>© {new Date().getFullYear()} MinuteWay. Discover. Connect. Trust.</span>
-            <span>No transaction protection is promised for sales completed outside MinuteWay.</span>
+            <span>© {new Date().getFullYear()} Mworigin. Discover. Connect. Trust.</span>
+            <span>No transaction protection is promised for sales completed outside Mworigin.</span>
           </div>
         </div>
       </footer>
@@ -326,7 +330,7 @@ export function SellerLayout() {
   return (
     <AppShell
       role="Seller workspace"
-      title="MinuteWay Seller"
+      title="Mworigin Seller"
       nav={[
         { to: '/seller', label: 'Overview', icon: 'grid', section: 'Workspace' },
         { to: '/seller/crm', label: 'Inbox & CRM', icon: 'inbox', section: 'CRM' },
@@ -403,7 +407,7 @@ export function BrandLayout() {
         { to: '/brand/developer', label: 'Developer tools', icon: 'apps', section: 'Account' },
         { to: '/brand/team', label: 'Team & invitations', icon: 'user', section: 'Marketing' },
         ...(seller ? [{ to: '/seller', label: 'Seller Commerce', icon: 'store' as const, section: 'Connected workspace' }] : []),
-        { to: '/discover', label: 'Discover', icon: 'search', section: 'MinuteWay' },
+        { to: '/discover', label: 'Discover', icon: 'search', section: 'Mworigin' },
       ]}
     >
       <Outlet />
@@ -419,7 +423,7 @@ export function CreatorLayout() {
       nav={[
         { to: '/creator', label: 'Home feed', icon: 'grid', section: 'Creator' },
         { to: '/creator/collaborations', label: 'Collaborations', icon: 'user', section: 'Creator' },
-        { to: '/creators', label: 'Creator discovery', icon: 'search', section: 'MinuteWay' },
+        { to: '/creators', label: 'Creator discovery', icon: 'search', section: 'Mworigin' },
       ]}
     >
       <Outlet />
@@ -434,6 +438,7 @@ export function AdminLayout() {
       title="Admin console"
       nav={[
         { to: '/admin', label: 'Overview', icon: 'grid' },
+        { to: '/admin/customers', label: 'Customers & CRM', icon: 'user' },
         { to: '/admin/sellers', label: 'Sellers', icon: 'store' },
         { to: '/admin/verifications', label: 'Verification queue', icon: 'badge' },
         { to: '/admin/brands', label: 'Brand verification', icon: 'store' },

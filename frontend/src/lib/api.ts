@@ -1,4 +1,5 @@
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api/v1'
+let csrfToken: string | null = null
 
 export class ApiError extends Error {
   status: number
@@ -41,7 +42,7 @@ async function request<T>(method: string, path: string, body?: unknown, isForm =
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (!isForm && body !== undefined) headers['Content-Type'] = 'application/json'
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    const csrf = readCookie('mw_csrf')
+    const csrf = readCookie('mw_csrf') ?? csrfToken
     if (csrf) headers['X-CSRF-Token'] = csrf
   }
   const response = await fetch(`${BASE}${path}`, {
@@ -58,6 +59,9 @@ async function request<T>(method: string, path: string, body?: unknown, isForm =
     } catch {
       payload = text
     }
+  }
+  if (payload && typeof payload === 'object' && typeof payload.csrf_token === 'string' && payload.csrf_token) {
+    csrfToken = payload.csrf_token
   }
   if (!response.ok) {
     const error = payload?.error ?? {}
@@ -82,6 +86,68 @@ export const api = {
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
   upload: <T>(path: string, form: FormData) => request<T>('POST', path, form, true),
+  download: async (path: string, filename?: string) => {
+    const response = await fetch(`${BASE}${path}`, {
+      headers: { Accept: 'text/csv' },
+      credentials: 'include',
+    })
+    if (!response.ok) {
+      const text = await response.text()
+      let payload: any = null
+      try {
+        payload = JSON.parse(text)
+      } catch {
+        payload = null
+      }
+      throw new ApiError(
+        response.status,
+        payload?.error?.code ?? 'request_failed',
+        payload?.error?.message ?? `Request failed (${response.status})`,
+      )
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    const serverFilename = response.headers.get('Content-Disposition')?.match(/filename="([A-Za-z0-9._-]+)"/i)?.[1]
+    link.download = filename || serverFilename || 'download'
+    link.click()
+    URL.revokeObjectURL(url)
+  },
+  preview: async (path: string) => {
+    const previewWindow = window.open('', '_blank')
+    if (previewWindow) previewWindow.opener = null
+    try {
+      const response = await fetch(`${BASE}${path}`, { credentials: 'include' })
+      if (!response.ok) {
+        const text = await response.text()
+        let payload: any = null
+        try {
+          payload = JSON.parse(text)
+        } catch {
+          payload = null
+        }
+        throw new ApiError(
+          response.status,
+          payload?.error?.code ?? 'request_failed',
+          payload?.error?.message ?? `Request failed (${response.status})`,
+        )
+      }
+      const url = URL.createObjectURL(await response.blob())
+      if (previewWindow) {
+        previewWindow.location.href = url
+      } else {
+        const link = document.createElement('a')
+        link.href = url
+        link.download = 'verification-document'
+        link.click()
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (error) {
+      previewWindow?.close()
+      throw error
+    }
+  },
 }
 
 export function queryString(params: Record<string, string | number | boolean | undefined | null>): string {

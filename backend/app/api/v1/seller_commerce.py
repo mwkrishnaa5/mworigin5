@@ -11,13 +11,14 @@ from app.core.db import get_db
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ValidationError
 from app.core.utils import paginate, utcnow
-from app.models import InventoryMovement, Order, OrderEvent, OrderItem, Product
+from app.models import InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product
 from app.schemas.models import (
     InventoryAdjustIn,
     InventoryMovementOut,
     InventoryRowOut,
     InventoryUpdateIn,
     OrderOut,
+    OrderComplaintUpdateIn,
     OrderUpdateIn,
     OrderVerifyIn,
     Page,
@@ -190,6 +191,13 @@ def update_order(
     data = payload.model_dump(exclude_unset=True)
     previous_status = order.status
     new_status = data.get("status")
+    payment_change = data.get("payment_status")
+    if payment_change == "paid":
+        raise ValidationError("Use the payment confirmation action after reconciling payment")
+    if order.payment_status == "paid" and payment_change not in (None, "refunded"):
+        raise ValidationError("A confirmed payment cannot be changed back to unpaid")
+    if payment_change == "refunded" and order.payment_status != "paid":
+        raise ValidationError("Only a confirmed payment can be marked refunded")
 
     if new_status and new_status != previous_status:
         now = utcnow()
@@ -199,13 +207,10 @@ def update_order(
             order.shipped_at = now
         elif new_status == "delivered":
             order.delivered_at = now
-            if order.payment_method == "cod":
-                order.payment_status = "paid"
         elif new_status == "cancelled":
             order.cancelled_at = now
         elif new_status == "returned":
             order.cancelled_at = order.cancelled_at or now
-            order.payment_status = "refunded"
 
         if new_status in ("cancelled", "returned") and previous_status not in ("cancelled", "returned"):
             items = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
@@ -271,13 +276,16 @@ def update_order(
                 {"courier": order.courier, "tracking_number": order.tracking_number},
                 user.id,
             )
-    if data.get("payment_status") in ("paid", "refunded"):
+    if data.get("payment_status") == "refunded":
         record_order_status(
             db, order,
-            "payment.captured" if data["payment_status"] == "paid" else "payment.refunded",
-            "verified",
-            f"Payment marked {data['payment_status']} by the seller.",
-            {"payment_status": data["payment_status"]},
+            "payment.refunded",
+            "pending",
+            "Payment refund was reported by the seller.",
+            {
+                "payment_status": data["payment_status"],
+                "evidence_source": "seller_reported",
+            },
             user.id,
         )
 
@@ -293,6 +301,107 @@ def update_order(
     }
     webhooks.dispatch_event(db, seller.id, "order.status_changed", event_payload)
     app_service.dispatch_app_event(db, seller.id, "order.status_changed", event_payload)
+    db.commit()
+    db.refresh(order)
+    return order_out(db, order)
+
+
+@router.post("/orders/{order_id}/payment-confirm", response_model=OrderOut)
+def confirm_order_payment(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    if order.payment_status == "paid":
+        raise ValidationError("Payment is already confirmed")
+    if order.payment_method == "cod":
+        if order.status != "delivered":
+            raise ValidationError("Confirm COD payment after delivery")
+    elif not order.payment_reference:
+        raise ValidationError("A buyer payment reference is required before confirmation")
+
+    order.payment_status = "paid"
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="payment.confirmed",
+            actor_role="seller",
+            note="Seller reconciled and confirmed payment.",
+            meta={"payment_method": order.payment_method},
+        )
+    )
+    record_order_status(
+        db,
+        order,
+        "payment.seller_confirmed",
+        "pending",
+        "Seller reconciled and reported payment.",
+        {
+            "payment_method": order.payment_method,
+            "evidence_source": "seller_reported",
+            "independent_verification": False,
+        },
+        user.id,
+    )
+    audit.record(
+        db,
+        user,
+        "order.payment_confirmed",
+        "order",
+        order.id,
+        {"payment_method": order.payment_method},
+    )
+    event_payload = {
+        "order_id": order.id,
+        "number": order.number,
+        "status": order.status,
+        "payment_status": order.payment_status,
+        "payment_method": order.payment_method,
+    }
+    webhooks.dispatch_event(db, seller.id, "order.paid", event_payload)
+    app_service.dispatch_app_event(db, seller.id, "order.paid", event_payload)
+    db.commit()
+    db.refresh(order)
+    return order_out(db, order)
+
+
+@router.patch(
+    "/orders/{order_id}/complaints/{complaint_id}",
+    response_model=OrderOut,
+)
+def update_order_complaint(
+    order_id: str,
+    complaint_id: str,
+    payload: OrderComplaintUpdateIn,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    complaint = db.get(OrderComplaint, complaint_id)
+    if not complaint or complaint.order_id != order.id:
+        raise NotFound("Complaint not found")
+    complaint.status = payload.status
+    complaint.resolution_note = payload.resolution_note.strip()
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type=f"complaint.{payload.status}",
+            actor_role="seller",
+            note="Seller updated the customer complaint.",
+            meta={"complaint_id": complaint.id, "status": complaint.status},
+        )
+    )
+    audit.record(
+        db,
+        user,
+        "order.complaint_updated",
+        "order_complaint",
+        complaint.id,
+        {"status": complaint.status},
+    )
     db.commit()
     db.refresh(order)
     return order_out(db, order)

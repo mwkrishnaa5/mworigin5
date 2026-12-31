@@ -3,14 +3,14 @@ import { Link, useParams } from 'react-router-dom'
 import { ErrorNote, PageLoader, StatusBadge } from '../../components/ui'
 import { api } from '../../lib/api'
 import { formatDate, formatINR, titleCase } from '../../lib/format'
-import type { OrderTrust, PublicOrder, Warranty } from '../../lib/types'
+import type { OrderComplaint, OrderTrust, PublicOrder, Warranty } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
 
 const STEPS = ['pending', 'confirmed', 'packed', 'shipped', 'delivered']
 
 export default function SiteOrderTracking() {
   const { slug = '', token = '' } = useParams()
-  const { data, loading, error } = useApi<PublicOrder>(token ? `/public/orders/${token}` : null)
+  const { data, loading, error, reload: reloadOrder, setData } = useApi<PublicOrder>(token ? `/public/orders/${token}` : null)
   const { data: trust, reload: reloadTrust } = useApi<OrderTrust>(token ? `/public/orders/${token}/trust` : null)
   const [warrantyItem, setWarrantyItem] = useState('')
   const [serialNumber, setSerialNumber] = useState('')
@@ -18,6 +18,17 @@ export default function SiteOrderTracking() {
   const [warrantyBusy, setWarrantyBusy] = useState(false)
   const [warrantyMessage, setWarrantyMessage] = useState('')
   const [warrantyError, setWarrantyError] = useState('')
+  const [paymentReference, setPaymentReference] = useState('')
+  const [paymentBusy, setPaymentBusy] = useState(false)
+  const [paymentError, setPaymentError] = useState('')
+  const [complaintCategory, setComplaintCategory] = useState<OrderComplaint['category']>('damaged')
+  const [complaintDescription, setComplaintDescription] = useState('')
+  const [complaintFiles, setComplaintFiles] = useState<File[]>([])
+  const [complaintBusy, setComplaintBusy] = useState(false)
+  const [complaintMessage, setComplaintMessage] = useState('')
+  const [complaintError, setComplaintError] = useState('')
+  const [deliveryBusy, setDeliveryBusy] = useState(false)
+  const [deliveryError, setDeliveryError] = useState('')
 
   async function registerWarranty() {
     if (!warrantyItem) return
@@ -41,6 +52,59 @@ export default function SiteOrderTracking() {
     }
   }
 
+  async function submitPaymentReference(event: React.FormEvent) {
+    event.preventDefault()
+    setPaymentBusy(true)
+    setPaymentError('')
+    try {
+      const updated = await api.post<PublicOrder>(`/public/orders/${token}/payment-reference`, {
+        reference: paymentReference,
+      })
+      setData(updated)
+      setPaymentReference('')
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : 'Could not submit payment reference')
+    } finally {
+      setPaymentBusy(false)
+    }
+  }
+
+  async function confirmDelivery() {
+    setDeliveryBusy(true)
+    setDeliveryError('')
+    try {
+      setData(await api.post<PublicOrder>(`/public/orders/${token}/delivery-confirmation`))
+      await reloadTrust()
+    } catch (err) {
+      setDeliveryError(err instanceof Error ? err.message : 'Could not confirm delivery')
+    } finally {
+      setDeliveryBusy(false)
+    }
+  }
+
+  async function submitComplaint(event: React.FormEvent) {
+    event.preventDefault()
+    setComplaintBusy(true)
+    setComplaintError('')
+    setComplaintMessage('')
+    try {
+      const body = new FormData()
+      body.append('category', complaintCategory)
+      body.append('description', complaintDescription)
+      complaintFiles.forEach((file) => body.append('evidence_files', file))
+      await api.upload<OrderComplaint>(`/public/orders/${token}/complaints`, body)
+      await reloadOrder()
+      setComplaintCategory('damaged')
+      setComplaintDescription('')
+      setComplaintFiles([])
+      setComplaintMessage('Your complaint and evidence were sent to the seller.')
+    } catch (err) {
+      setComplaintError(err instanceof Error ? err.message : 'Could not submit complaint')
+    } finally {
+      setComplaintBusy(false)
+    }
+  }
+
   if (loading) return <div className="container section"><PageLoader /></div>
   if (error || !data) return <div className="container section"><ErrorNote message={error ?? 'Order not found'} /></div>
 
@@ -49,6 +113,15 @@ export default function SiteOrderTracking() {
   const cancelled = ['cancelled', 'returned'].includes(order.status)
   const warrantyItemIds = new Set((trust?.warranties ?? []).map((row) => row.order_item_id).filter(Boolean))
   const warrantyEligible = order.items.filter((item) => !warrantyItemIds.has(item.id))
+  const paymentUri = order.payment_method === 'upi' && website?.upi_id
+    ? `upi://pay?${new URLSearchParams({
+      pa: website.upi_id,
+      pn: seller.business_name,
+      am: (order.total_paise / 100).toFixed(2),
+      cu: 'INR',
+      tn: order.number,
+    }).toString()}`
+    : ''
 
   return (
     <div className="container section">
@@ -135,6 +208,17 @@ export default function SiteOrderTracking() {
             ) : (
               <p className="muted">The seller has not added courier details yet. This page updates when they ship your order.</p>
             )}
+            {order.status === 'shipped' ? (
+              <div className="mt-2">
+                <p className="small muted">Have you received the parcel?</p>
+                <button className="btn btn-primary btn-sm" disabled={deliveryBusy} onClick={() => void confirmDelivery()}>
+                  {deliveryBusy ? 'Confirming…' : 'Confirm delivery'}
+                </button>
+                {deliveryError ? <div className="alert alert-warning mt-1">{deliveryError}</div> : null}
+              </div>
+            ) : order.status === 'delivered' ? (
+              <div className="alert alert-success mt-2">Delivery is confirmed. Payment is still shown separately below.</div>
+            ) : null}
           </div>
 
           <div className="card">
@@ -224,6 +308,58 @@ export default function SiteOrderTracking() {
               ))}
             </div>
           </div>
+
+          {!cancelled ? (
+            <div className="card">
+              <h3>Complaints and unboxing evidence</h3>
+              {order.complaints?.length ? (
+                <div className="stack mb-2">
+                  {order.complaints.map((complaint) => (
+                    <div className="card" key={complaint.id} style={{ boxShadow: 'none', background: '#f8fafc' }}>
+                      <div className="row-between">
+                        <strong>{titleCase(complaint.category.replaceAll('_', ' '))}</strong>
+                        <StatusBadge status={complaint.status} />
+                      </div>
+                      <p className="small">{complaint.description}</p>
+                      {complaint.evidence_urls.map((url) => (
+                        <a className="link small" href={url} target="_blank" rel="noreferrer" key={url}>View submitted evidence</a>
+                      ))}
+                      {complaint.resolution_note ? <div className="alert alert-info mt-1">Seller response: {complaint.resolution_note}</div> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              <form className="stack" onSubmit={(event) => void submitComplaint(event)}>
+                <label className="small">Issue
+                  <select value={complaintCategory} onChange={(event) => setComplaintCategory(event.target.value as OrderComplaint['category'])}>
+                    <option value="damaged">Parcel or product damaged</option>
+                    <option value="missing">Item missing</option>
+                    <option value="wrong_item">Wrong item received</option>
+                    <option value="not_received">Not received</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+                <label className="small">What happened?
+                  <textarea required minLength={10} maxLength={3000} rows={3} value={complaintDescription} onChange={(event) => setComplaintDescription(event.target.value)} />
+                </label>
+                <label className="small">Unboxing evidence (up to 5 JPEG, PNG or WebP images)
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    multiple
+                    onChange={(event) => setComplaintFiles(Array.from(event.target.files ?? []).slice(0, 5))}
+                  />
+                </label>
+                {complaintFiles.length ? <div className="small muted">{complaintFiles.length} image(s) selected.</div> : null}
+                <ErrorNote message={complaintError} />
+                {complaintMessage ? <div className="alert alert-success">{complaintMessage}</div> : null}
+                <button className="btn btn-ghost" disabled={complaintBusy || complaintDescription.trim().length < 10}>
+                  {complaintBusy ? 'Sending…' : 'Send complaint to seller'}
+                </button>
+                <p className="small muted">Evidence is stored privately and can only be opened using this order link. Do not upload payment PINs or passwords.</p>
+              </form>
+            </div>
+          ) : null}
         </div>
 
         <aside className="stack sticky">
@@ -245,14 +381,49 @@ export default function SiteOrderTracking() {
           </div>
           <div className="card">
             <h3 style={{ fontSize: '1rem' }}>Payment</h3>
-            <div className="row-between"><span>Method</span><strong>{order.payment_method === 'cod' ? 'Cash on delivery' : 'Online'}</strong></div>
+            <div className="row-between"><span>Method</span><strong>{titleCase(order.payment_method)}</strong></div>
             <div className="row-between"><span>Status</span><strong>{titleCase(order.payment_status)}</strong></div>
-            <div className="disclaimer mt-2">This order is between you and the seller. MinuteWay provides the website and tracking tools.</div>
+            {order.payment_method === 'upi' && paymentUri && !['paid', 'refunded'].includes(order.payment_status) ? (
+              <a className="btn btn-primary btn-block mt-2" href={paymentUri}>Pay with UPI app</a>
+            ) : null}
+            {order.payment_method === 'manual' && website?.manual_payment_instructions ? (
+              <div className="disclaimer mt-2">{website.manual_payment_instructions}</div>
+            ) : null}
+            {order.payment_method === 'cod' ? (
+              <div className="disclaimer mt-2">Pay the seller on delivery. The seller must separately confirm receipt of COD payment.</div>
+            ) : ['paid', 'refunded'].includes(order.payment_status) ? (
+              <div className="disclaimer mt-2">
+                {order.payment_status === 'refunded' ? 'The seller marked this payment as refunded.' : 'The seller has confirmed payment after checking their own account.'}
+              </div>
+            ) : (
+              <>
+                <div className="disclaimer mt-2">
+                  Payment is handled directly with the seller. Your order remains unpaid until the seller reconciles and confirms it; Mworigin does not collect or verify payments.
+                  {order.payment_status === 'verification_pending' ? ' Your transaction reference is awaiting seller review.' : ''}
+                </div>
+                <form className="stack mt-2" onSubmit={(event) => void submitPaymentReference(event)}>
+                  <label className="small">UPI / payment transaction reference
+                    <input
+                      required
+                      minLength={4}
+                      maxLength={120}
+                      value={paymentReference}
+                      onChange={(event) => setPaymentReference(event.target.value)}
+                      placeholder="Enter UTR or transaction reference"
+                    />
+                  </label>
+                  <ErrorNote message={paymentError} />
+                  <button className="btn btn-ghost" disabled={paymentBusy || !paymentReference.trim()}>
+                    {paymentBusy ? 'Submitting…' : order.payment_reference ? 'Update payment reference' : 'Submit payment reference'}
+                  </button>
+                </form>
+              </>
+            )}
           </div>
           <div className="card">
             <h3 style={{ fontSize: '1rem' }}>Invoice and support</h3>
             <a className="btn btn-ghost btn-block" href={`/api/v1/public/orders/${order.public_token}/invoice`} target="_blank" rel="noreferrer">View invoice</a>
-            <a className="link small" style={{ display: 'block', marginTop: 8 }} href={`mailto:support@minuteway.dev?subject=${encodeURIComponent(`Help with order ${order.number}`)}`}>Need help? Contact MinuteWay support →</a>
+            <a className="link small" style={{ display: 'block', marginTop: 8 }} href="/contact">Need help? Contact Mworigin support →</a>
             <p className="small muted" style={{ marginTop: 8 }}>The invoice shows the seller, items, payment status and courier. Print it or save it as PDF.</p>
           </div>
         </aside>

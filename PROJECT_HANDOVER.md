@@ -1,5 +1,10 @@
 # MinuteWay Project Handover
 
+> **Superseded snapshot:** For current branch, Alembic head, verified work, outstanding tasks and
+> continuation instructions, read [MWORIGIN_NEXT_AGENT_HANDOVER.md](MWORIGIN_NEXT_AGENT_HANDOVER.md)
+> and [MWORIGIN_COMPLETION_TRACKER.md](MWORIGIN_COMPLETION_TRACKER.md). The historical status,
+> migration-head and test-count statements below may be stale.
+
 This document is the working handoff for the next maintainer/AI agent. It describes the complete
 MinuteWay project snapshot transferred to this repository; it does not claim that all seven product
 phases or production integrations are complete.
@@ -146,9 +151,8 @@ secrets. Templates are `backend/.env.example`, `frontend/.env.example` and `depl
   `RATE_LIMIT_ENQUIRY_PER_HOUR`, `REQUIRE_EXTERNAL_ORDER_SIGNATURE`.
 - **Compose deployment:** `DOMAIN`, `PUBLIC_BASE_URL`, `POSTGRES_DB`, `POSTGRES_USER`,
   `POSTGRES_PASSWORD`, `SECRET_KEY`.
-- **Frontend build:** `VITE_API_URL`, `VITE_SITE_URL`, `VITE_PUBLIC_CONTACT_EMAIL`,
-  `VITE_ADSENSE_ENABLED`, `VITE_ADSENSE_CONSENT_READY`, `VITE_ADSENSE_CLIENT_ID`,
-  `VITE_ADSENSE_SLOT_GUIDE_MIDDLE`, `VITE_ADSENSE_SLOT_GUIDE_END`.
+- **Frontend build:** `VITE_API_URL`, `VITE_SITE_URL`, `VITE_PUBLIC_CONTACT_EMAIL`. The AdSense
+  publisher ID and loader are configured in `frontend/index.html`.
 
 The current default local files are templates only. Production values must be strong, unique,
 environment-specific secrets. `VITE_*` values are shipped to browsers and must never contain

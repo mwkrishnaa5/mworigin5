@@ -11,7 +11,7 @@ def seller_account(client, name="Trusted Traders", city="Hyderabad"):
     return profile, headers
 
 
-def test_verification_approval_changes_public_badge(client, db):
+def test_legacy_verification_cannot_grant_badge_without_required_evidence(client, db):
     seller, seller_headers = seller_account(client)
     admin = make_admin(db)
     admin_headers = auth_headers(admin.id, "admin")
@@ -34,17 +34,17 @@ def test_verification_approval_changes_public_badge(client, db):
 
     decision = client.post(
         f"/api/v1/admin/verifications/{request_id}/decision",
-        json={"action": "approve"},
+        json={"action": "approve", "reason": "Review attempted without required evidence"},
         headers=admin_headers,
     )
-    assert decision.status_code == 200, decision.text
-    assert decision.json()["status"] == "approved"
+    assert decision.status_code == 422, decision.text
+    assert "verify account contacts and scanned documents" in decision.json()["error"]["message"]
 
     profile = client.get("/api/v1/seller/profile", headers=seller_headers).json()
-    assert profile["verification_status"] == "verified"
+    assert profile["verification_status"] == "pending"
 
     public = client.get("/api/v1/sellers", params={"verified": "true"}).json()
-    assert public["total"] == 1
+    assert public["total"] == 0
 
 
 def test_reports_auto_moderate_and_admin_can_restore(client, db):
