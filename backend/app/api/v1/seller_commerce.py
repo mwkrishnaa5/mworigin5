@@ -11,7 +11,7 @@ from app.core.db import get_db
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ValidationError
 from app.core.utils import paginate, utcnow
-from app.models import InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product
+from app.models import InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product, SellerWebsite
 from app.schemas.models import (
     InventoryAdjustIn,
     InventoryMovementOut,
@@ -112,6 +112,60 @@ def list_orders(
 @router.get("/orders/{order_id}", response_model=OrderOut)
 def get_order(order_id: str, seller: CurrentSeller, db: Session = Depends(get_db)):
     return order_out(db, _owned_order(db, seller.id, order_id))
+
+
+@router.post("/orders/{order_id}/payment-link")
+def create_order_payment_link(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    """Prepare a seller-owned UPI payment link; the seller still reconciles payment."""
+    order = _owned_order(db, seller.id, order_id)
+    if order.payment_status in ("paid", "refunded"):
+        raise ValidationError("This order's payment is already closed")
+    if order.status in ("cancelled", "returned"):
+        raise ValidationError("A cancelled or returned order cannot be paid")
+    website = (
+        db.query(SellerWebsite)
+        .filter(SellerWebsite.seller_id == seller.id, SellerWebsite.status == "published")
+        .first()
+    )
+    if not website or not website.upi_id:
+        raise ValidationError("Publish your website and configure your UPI ID before sending a payment link")
+    if order.total_paise <= 0:
+        raise ValidationError("A payment link requires an order total greater than zero")
+
+    order.payment_method = "upi"
+    order.payment_status = "pending"
+    if not order.website_id:
+        order.website_id = website.id
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="payment.link_created",
+            actor_role="seller",
+            note="Seller generated a UPI payment link for this order.",
+            meta={"amount_paise": order.total_paise, "payment_method": "upi"},
+        )
+    )
+    audit.record(
+        db,
+        user,
+        "order.payment_link_created",
+        "order",
+        order.id,
+        {"amount_paise": order.total_paise, "payment_method": "upi"},
+    )
+    db.commit()
+    db.refresh(order)
+    return {
+        "url": f"/site/{website.slug}/order/{order.public_token}",
+        "order_number": order.number,
+        "total_paise": order.total_paise,
+        "payment_method": "upi",
+    }
 
 
 @router.post("/orders/{order_id}/package-photos", response_model=OrderOut)
