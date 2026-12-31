@@ -1809,3 +1809,67 @@ class IntegrationLead(Base, TimestampMixin):
         UniqueConstraint("seller_id", "external_id", name="uq_integration_lead_external"),
         Index("ix_integration_leads_seller", "seller_id", "created_at"),
     )
+
+
+
+class ShopRack(Base, TimestampMixin):
+    __tablename__ = "shop_racks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    public_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+
+    __table_args__ = (Index("ix_shop_racks_seller_status", "seller_id", "status"),)
+
+
+class ShopRackItem(Base):
+    __tablename__ = "shop_rack_items"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    rack_id: Mapped[str] = mapped_column(ForeignKey("shop_racks.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    product_variant_id: Mapped[str | None] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"))
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("rack_id", "product_id", "product_variant_id", name="uq_shop_rack_product_variant"),
+        Index("ix_shop_rack_items_product", "product_id", "active"),
+    )
+
+
+class ProductQrIdentity(Base, TimestampMixin):
+    __tablename__ = "product_qr_identities"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    product_variant_id: Mapped[str | None] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"))
+    public_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+
+    __table_args__ = (Index("ix_product_qr_seller_product", "seller_id", "product_id", "status"),)
+
+
+class ShopQrEvent(Base):
+    __tablename__ = "shop_qr_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    rack_id: Mapped[str | None] = mapped_column(ForeignKey("shop_racks.id", ondelete="SET NULL"))
+    product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))
+    product_variant_id: Mapped[str | None] = mapped_column(ForeignKey("product_variants.id", ondelete="SET NULL"))
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    anonymous_session_hash: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_shop_qr_events_seller_time", "seller_id", "created_at"),
+        Index("ix_shop_qr_events_rack_time", "seller_id", "rack_id", "created_at"),
+        Index("ix_shop_qr_events_product_time", "seller_id", "product_id", "created_at"),
+    )
