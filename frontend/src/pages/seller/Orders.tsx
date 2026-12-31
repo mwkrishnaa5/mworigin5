@@ -101,7 +101,7 @@ export default function SellerOrders() {
     try {
       const result = await api.post<{ url: string; order_number: string; total_paise: number }>(`/seller/orders/${selected.id}/payment-link`)
       const customerUrl = new URL(result.url, window.location.origin).toString()
-      const phone = selected.customer_phone.replace(/\\D/g, '')
+      const phone = selected.customer_phone.replace(/\D/g, '')
       const message = `Hello ${selected.customer_name}, please pay ₹${(result.total_paise / 100).toFixed(2)} for MWOrigin order ${result.order_number} using PhonePe or any UPI app: ${customerUrl}. After payment, submit your UPI transaction reference on that page so we can reconcile it.`
       setPaymentShareUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`)
       await Promise.all([reload(), reloadSelected()])
@@ -305,7 +305,7 @@ export default function SellerOrders() {
                 {selected.payment_status === 'paid' && selected.website_slug ? (
                   <a
                     className="btn btn-primary btn-sm mt-1"
-                    href={`https://wa.me/${selected.customer_phone.replace(/\\D/g, '')}?text=${encodeURIComponent(`Payment is confirmed for MWOrigin order ${selected.number}. Your invoice and live order tracking are available here: ${window.location.origin}/site/${selected.website_slug}/order/${selected.public_token}`)}`}
+                    href={`https://wa.me/${selected.customer_phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Payment is confirmed for MWOrigin order ${selected.number}. Your invoice and live order tracking are available here: ${window.location.origin}/site/${selected.website_slug}/order/${selected.public_token}`)}`}
                     target="_blank"
                     rel="noreferrer"
                   >
