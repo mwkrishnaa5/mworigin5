@@ -185,6 +185,10 @@ def track_order(token: str, response: Response, db: Session = Depends(get_db)):
 @router.get("/public/orders/{token}/invoice", response_class=Response)
 def public_invoice(token: str, db: Session = Depends(get_db)):
     order = _order_by_public_token(db, token)
+    if order.payment_status != "paid" and not (
+        order.payment_method == "cod" and order.status == "delivered"
+    ):
+        raise ValidationError("The invoice is available after the seller confirms payment or COD delivery")
     return Response(
         content=invoice_html(db, order),
         media_type="text/html",
