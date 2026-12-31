@@ -14,10 +14,10 @@ Statuses describe repository evidence, not live production deployment.
 | PH3-01 | Done for SQLite; PostgreSQL pending | ORM/Alembic drift | Fresh SQLite single head `bizverify002`; schema check and rollback/re-upgrade pass | Run disposable PostgreSQL and supported prior-schema tests; preserve data and report exact output. |
 | SEC-01 | Done locally; production evidence review pending | Trust/payment evidence provenance | Implemented locally | Seller-confirmed payments now create `payment.seller_confirmed` with `seller_reported` evidence and pending status; supplier payments create `payment.supplier_reported` evidence; public trust records expose evidence source/labels. |
 | PRIV-01 | High | Privacy/proof lifecycle | Partial | Validate image contents, legacy private storage, PII access/export audit, retention/deletion and consent with legal/product decisions. |
-| AUTH-01 | High | Registration fixes | Open PR #1; code review/integration pending | The failing CI cause was the base migration graph's two heads; a local merge/schema fix now exists. Review registration changes and rerun PR checks before merging. |
+| AUTH-01 | High | Registration fixes | Merged in PR #1 (`3dedfd3`) | Registration changes are on `main`; refreshed backend migration/tests and frontend checks passed before merge. |
 | APP-01 | High | Developer test stores | Unmerged remote branch | Review `origin/issue-4-app-ecosystem-phase-0-1` commits `daf0095`, `4ed9dbb` for isolation, migration, rate limits and CI. |
-| OPS-01 | High | Durable queue and production worker | Pending; PR #2 conflicts with main and has no checks | Review/adapt queue changes selectively; replace destructive `BLPOP` with recoverable handling and add Redis/worker/retry/dead-letter tests. |
-| OPS-02 | High | Readiness/config validation | Pending | Add production-only fail-closed startup validation and dependency-aware readiness; preserve liveness endpoint. |
+| OPS-01 | High | Durable queue and production worker | Implemented/tested locally; operations pending | Redis queue uses a processing list, restart recovery, bounded retries and dead-letter handling; unknown tasks are dead-lettered. Validate at-least-once behavior/idempotency, real Redis/worker outages, lag/alerting and restore procedures. |
+| OPS-02 | High | Readiness/config validation | Implemented locally; deployment pending | Production settings validation fails closed; `/ready` checks the database and configured Redis while `/health` remains liveness. Verify actual deployment config and dependency-failure behavior. |
 | OPS-03 | High | Backups and restore | Pending | Define RPO/RTO and add isolated PostgreSQL/media backup/restore rehearsal; no production mutation. |
 | SEC-02 | High | Deployment network boundary | Pending | Confirm actual Caddy/Nginx hops; configure trusted proxy CIDRs and egress policy; add Compose validation. |
 | ADMIN-01 | Medium-high | Admin PII access controls | Partial | Complete route-by-route read/export audit and retention inventory; test admin role, masking and tenant isolation. |
@@ -26,17 +26,18 @@ Statuses describe repository evidence, not live production deployment.
 | BRAND-01 | Medium | Brand/Creator lifecycle | Partial | Scope and test remaining memberships, campaign/collaboration lifecycle, creator compensation boundaries and reports. |
 | META-01 | Blocked | Instagram/Meta | External access required | Obtain authorized app/account/scopes/KMS/callback; verify a real test connection and revocation before claiming integration. |
 | PRIV-02 | Blocked | Unified analytics/AdSense | Legal/product/external approval required | Do not add visitor tracking or enable AdSense until purpose, consent, retention/deletion, publisher and policy requirements are approved. |
-| UX-01 | Medium | Bundle/accessibility | Partial | Investigate 780.70 kB JS chunk using measured code splitting; test responsive, keyboard and accessibility paths. |
+| UX-01 | Medium | Bundle/accessibility | Partial | Investigate the latest 836.51 kB minified JS chunk using measured code splitting; test responsive, keyboard and accessibility paths. |
 
 ## Latest local verification
 
-**2026-12-31 working-tree update (not yet committed):**
+**Post-merge local verification (after PR #1; queue reliability fix validated):**
 
-- Backend full test suite passed; the focused migration graph test passed.
-- Frontend: 15 tests passed; TypeScript and production build passed. Vite reports an 835.73 kB minified JavaScript chunk over its 500 kB advisory.
+- Full backend suite passed, including queue unknown-task and restart-recovery regressions.
+- Frontend: 16 tests passed; TypeScript and production build passed. Vite reports an 836.51 kB minified JavaScript chunk over its 500 kB advisory.
 - Fresh SQLite migration to the single head `bizverify002`, `alembic check`, downgrade to `667daf571701`, and re-upgrade passed.
 - The previous CI migration failure was caused by independent `bizverify001` and `checkout001` heads. `merge002` now joins them; `bizverify002` fixes timestamp nullability drift.
-- PR #1 remains open pending full code review and fresh CI. PR #2 remains conflicting, without checks, and is not merged.
+- PR #1 is merged as `3dedfd3`. PR #2 remains open and conflicting, has no reported checks, and has not been merged; its broad changes are not adopted wholesale.
+- The production Compose template already includes Redis, the API, a worker, dependency health checks, and a `/ready` health check. This is template evidence only, not a production deployment or recovery rehearsal.
 - PostgreSQL, browser E2E, production deployment, live providers, backups/restores and egress topology remain unverified.
 
 - **2026-12-26 snapshot:** Backend full test suite passed; 95 test cases were exercised; one Starlette/httpx `TestClient` deprecation warning.

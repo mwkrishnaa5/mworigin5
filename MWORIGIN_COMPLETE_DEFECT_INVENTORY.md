@@ -15,12 +15,12 @@ This is the consolidated starting index, not a claim that every row is a product
 | ID | Finding | State / next action | Evidence |
 |---|---|---|---|
 | P1-01 | Webhook SSRF risk from configurable seller/app destinations. | URL policy, send-time resolution, IP pinning, redirects disabled and redaction are locally tested. Add deployment egress restriction and dependency compatibility check. | `backend/app/core/webhook_urls.py`, `backend/app/services/safe_webhooks.py`, `backend/app/services/tasks.py`, network tests. |
-| P1-02 | Forwarded-IP spoofing and process-local rate limiting. | Untrusted XFF ignored; Redis shared limiter path fails closed. Production still lacks verified proxy CIDRs and Redis service. | `backend/app/core/rate_limit.py`, `backend/app/core/config.py`, `deploy/docker-compose.prod.yml`. |
+| P1-02 | Forwarded-IP spoofing and process-local rate limiting. | Untrusted XFF ignored; Redis shared limiter path fails closed. The production template includes Redis and sample proxy CIDRs; actual deployed Redis/proxy configuration remains unverified. | `backend/app/core/rate_limit.py`, `backend/app/core/config.py`, `deploy/docker-compose.prod.yml`. |
 | P1-03 | Manual seller or supplier claims can be misread as independent trust/payment verification. | **Implemented locally; broadened review pending.** Seller and supplier payment records now carry explicit evidence source and are not emitted as `payment.captured` or independent provider verification. | `backend/app/api/v1/seller_commerce.py`, `backend/app/services/external_orders.py`, `backend/app/services/trust_engine.py`, seller/public trust schemas and focused tests. |
 | P1-04 | ORM/migration drift blocked safe release comparison. | Current worktree has a single `bizverify002` head; fresh SQLite `alembic check` and rollback/re-upgrade pass. PostgreSQL and supported historical snapshots remain unverified. | [Database audit](docs/DATABASE_INTEGRITY_AUDIT.md), `backend/alembic/versions/bizverify002_verification_timestamps_not_null.py`. |
-| P1-05 | Jobs may be lost after destructive Redis `BLPOP` if worker crashes. | Unresolved; implement acknowledged queue/retry/dead-letter behavior and test worker restart. | `backend/app/workers/runner.py`, `backend/app/services/queue.py`. |
-| P1-06 | Static `/health` does not establish DB/queue readiness. | Unresolved; preserve liveness and add dependency-aware readiness. | `backend/app/main.py`, `backend/Dockerfile`. |
-| P1-07 | Production deployment and recovery policy are not verified. | Production Compose is a template; add Redis/worker, fail-closed settings, backups, restore, alerts and rollback rehearsal only in isolated environments. | `deploy/docker-compose.prod.yml`, [release plan](docs/PRODUCTION_RELEASE_PLAN.md). |
+| P1-05 | Queue delivery is at-least-once; worker crashes can cause retries/duplicates, and operational queue alerts are not proven. | Processing-list recovery, bounded retries, dead-letter handling (including unknown tasks) and regression tests exist locally. Validate idempotency and crash/outage behavior with real Redis; define lag/dead-letter alerting. | `backend/app/workers/runner.py`, `backend/app/services/queue.py`, `backend/tests/test_queue.py`. |
+| P1-06 | Liveness alone does not establish dependency readiness. | `/health` remains liveness; `/ready` checks the database and configured Redis. Verify production dependency-failure behavior and deployment health checks. | `backend/app/main.py`, `backend/tests/test_health.py`, `deploy/docker-compose.prod.yml`. |
+| P1-07 | Production deployment and recovery policy are not verified. | The production Compose template includes PostgreSQL, Redis, API, worker and health checks; production settings validate required assumptions. Backups, restore, alerts, rollback and live deployment remain unverified. | `deploy/docker-compose.prod.yml`, `backend/app/core/config.py`, [release plan](docs/PRODUCTION_RELEASE_PLAN.md). |
 | P1-08 | PostgreSQL schema compatibility is unknown. | No safe disposable PostgreSQL was available; test before production migration. | Alembic chain, current SQLite source head `bizverify002`. |
 
 ## P2 — Privacy, access review and product completeness
@@ -32,7 +32,7 @@ This is the consolidated starting index, not a claim that every row is a product
 | P2-03 | Native Ads billing/reconciliation/fraud/qualified-lead/verified-ROAS support is partial. | Continue only with product/commercial decisions; preserve organic ranking and source labels. | [Ads audit](docs/MINUTEWAY_SPONSORED_ADS_CURRENT_AUDIT.md), `backend/app/api/v1/ads.py`. |
 | P2-04 | Brand/Creator memberships, collaboration and reporting are incomplete. | Compare against approved scope; keep compensation/payout and external metrics explicitly sourced. | Brand/collaboration/creator APIs and pages; [feature matrix](docs/FEATURE_GAP_MATRIX.md). |
 | P2-05 | Full customer/seller/Brand/Creator/Admin browser acceptance is missing. | Browser automation was not available; run approved journeys and tenant/role checks when available. | Frontend pages and existing unit suites. |
-| P2-06 | Main frontend JS chunk is 780.70 kB minified. | Measure and code-split; do not merely raise Vite’s warning limit. | `npm run build` output. |
+| P2-06 | Main frontend JS chunk is 836.51 kB minified. | Measure and code-split; do not merely raise Vite’s warning limit. | Latest `npm run build` output. |
 | P2-07 | Provider integrations remain unverified or unimplemented. | Meta requires authorized app/account/scopes/KMS; payment/carrier/CRM/messaging need provider approval and real sandbox runs. | Config and integration foundations only. |
 
 ## P3 — Gated expansion
@@ -43,7 +43,8 @@ This is the consolidated starting index, not a claim that every row is a product
 
 ## Separate unmerged work
 
-- `origin/fix/registration-500-audit`: commits `867cac8` and `e239a09`. Review before selectively integrating.
+- Registration PR #1 was merged as `3dedfd3`.
+- PR #2 (`integration/minuteway-unified`) remains open, conflicting, and without reported checks; review its large integration delta selectively before considering any changes.
 - `origin/issue-4-app-ecosystem-phase-0-1`: commits `daf0095` and `4ed9dbb`. Review sandbox isolation, migration, rate limits and CI before integrating.
 - `origin/agents/minuteway-brand-creator-platform-complete-functi` and `origin/branding/mworigin-ebay-inspired` have no commits unique to the current `main` baseline.
 

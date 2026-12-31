@@ -6,7 +6,7 @@
 **Source revision at audit start:** `30cf545312543eca53d3ef4bb0c45765efecd14d`
 **Current source of truth:** this handover plus [MWORIGIN_COMPLETION_TRACKER.md](MWORIGIN_COMPLETION_TRACKER.md), [MWORIGIN_COMPLETE_DEFECT_INVENTORY.md](MWORIGIN_COMPLETE_DEFECT_INVENTORY.md), and the linked audit reports. This replaces the older snapshot in [PROJECT_HANDOVER.md](PROJECT_HANDOVER.md), which should be treated as historical where it conflicts.
 
-> **2026-12-31 working-tree update (not yet committed):** The source migration graph now has one head, `bizverify002`, after merging `bizverify001` and `checkout001` and enforcing the ORM's non-null verification timestamp contract. Fresh SQLite upgrade, `alembic check`, rollback to `667daf571701`, and re-upgrade pass. SEC-01 payment provenance is implemented locally and regression-tested; production/provider verification remains pending. PR #1 is open for registration fixes; PR #2 conflicts with current `main` and has no CI checks. The 2026-12-26 sections below remain historical where they disagree with this update.
+> **Post-merge local update (PR #1 merged as `3dedfd3`; queue reliability fix validated):** Registration fixes are merged. The source migration graph has one head, `bizverify002`; fresh SQLite upgrade, `alembic check`, downgrade to `667daf571701`, and re-upgrade pass. SEC-01 payment provenance and the queue unknown-task/restart fixes pass local tests. The production Compose template includes Redis, API, worker, health checks and `/ready`; production operations/provider verification remain pending. PR #2 is open, conflicting, has no reported checks, and is not merged. Historical sections below are superseded where they disagree with this update.
 
 This is a code and documentation handover, not a production release approval. The user explicitly authorized committing and pushing the preserved work to the existing `origin/main`. No production database, deployment, DNS, credentials, external providers, or live webhook destinations were used.
 
@@ -88,7 +88,7 @@ Canonical `User`, `Seller`, `Product`, `Enquiry`, `Quotation` and `Order` record
 
 - Backend: full suite passed (95 tests; one Starlette/httpx deprecation warning).
 - Frontend: 10 tests passed in four files.
-- Frontend TypeScript and production Vite build passed; Vite reports a 780.70 kB minified JavaScript chunk over its 500 kB advisory.
+- Frontend TypeScript and production Vite build passed; this earlier snapshot measured a 780.70 kB minified JavaScript chunk. The latest build measures 836.51 kB, over the 500 kB advisory.
 - Fresh disposable SQLite migration to `crm003`: passed.
 - `alembic check` on that fresh schema: “No new upgrade operations detected.”
 - Disposable SQLite `crm003 -> crm002 -> crm003`: passed; canonical enquiry data remained.
@@ -113,7 +113,7 @@ Canonical `User`, `Seller`, `Product`, `Enquiry`, `Quotation` and `Order` record
 | Developer/App Marketplace | **PARTIALLY IMPLEMENTED** | Base marketplace exists; unmerged remote developer test-store work needs review; vendor integrations are not verified. |
 | Schema/migrations | **COMPLETE AND VERIFIED** on fresh SQLite | Single head `bizverify002`; fresh upgrade/check/rollback/re-upgrade pass. PostgreSQL and real-data snapshot remain unverified. |
 | Webhook/limiter hardening | **IMPLEMENTED BUT NOT VERIFIED** for deployment | Code/test paths pass locally; actual egress, proxy chain, Redis and network environment are not configured/verified. |
-| Production reliability/operations | **PARTIALLY IMPLEMENTED** | Production Compose template and worker runner exist; Redis/worker wiring, durable ack/retry/dead-letter, readiness, backup/restore rehearsal and alerts remain. |
+| Production reliability/operations | **PARTIALLY IMPLEMENTED** | Production Compose template wires Redis/API/worker and dependency health checks; processing-list recovery, bounded retries/dead letters, production config validation and dependency-aware `/ready` exist. At-least-once semantics, alerts, backup/restore rehearsal, deployment and incident evidence remain. |
 | Unified analytics and recommendations | **NOT IMPLEMENTED** as a complete system | Existing site/ad/CRM/order/audit records are separate; no general consent-aware event warehouse or recommendation engine. |
 
 ## D. Pending work — exact starting point
@@ -134,9 +134,9 @@ Priority order is release risk, not feature excitement. The tracker has task IDs
 
 **SEC-02 — Complete deployment boundaries for outbound requests and limiter**
 
-- **Status/root cause:** app defenses are locally tested; deployment egress, proxy chain and shared Redis are not configured. `deploy/docker-compose.prod.yml` lacks Redis/worker and trusted-proxy settings.
+- **Status/root cause:** app defenses and the production Compose template are locally present; the template includes Redis/worker services and sample trusted-proxy CIDRs. Actual deployment egress, proxy chain, CIDRs and shared Redis operation are not verified.
 - **Start:** `backend/app/core/rate_limit.py`, `backend/app/services/safe_webhooks.py`, `deploy/docker-compose.prod.yml`, `frontend/nginx.conf`, `deploy/Caddyfile`.
-- **Next action:** document the actual hop/network topology and set only verified trusted proxy CIDRs; add a Redis service with health checks in production Compose; enforce egress policy at the platform/firewall. Do not guess proxy subnets.
+- **Next action:** document the actual hop/network topology and replace template CIDRs only with verified values; enforce egress policy at the platform/firewall. Do not guess proxy subnets.
 - **Dependencies:** deployment owner/network approval; no production access is authorized.
 - **Acceptance/tests:** direct spoofed XFF is ignored; trusted chain resolves to the real client; Redis outage fails closed; webhook redirects/private/mixed DNS are rejected; Compose topology is testable without live targets.
 
@@ -228,17 +228,17 @@ Priority order is release risk, not feature excitement. The tracker has task IDs
 
 **OPS-01 — Make production work durable and recoverable**
 
-- **Status/root cause:** `backend/app/workers/runner.py` uses destructive `BLPOP`; a process crash after pop can lose a job. Production Compose does not run Redis or worker. `/health` is static liveness only. No verified backup/restore rehearsal exists.
+- **Status/root cause:** the runner moves jobs through `mw:tasks:processing`, recovers unacknowledged work at startup, retries up to five times and dead-letters malformed/unknown/exhausted jobs. The production Compose template includes Redis and a worker; `/ready` checks DB and configured Redis while `/health` is liveness. Queue semantics are at-least-once, and no production backup/restore or alerting rehearsal is verified.
 - **Start:** `backend/app/services/queue.py`, `backend/app/workers/runner.py`, `backend/app/main.py`, `deploy/docker-compose.prod.yml`, `backend/Dockerfile`.
-- **Next action:** adopt an acknowledged/recoverable queue with bounded retries/dead-letter visibility; wire Redis and worker with health checks; retain `/health` as liveness and add dependency-aware readiness; add safe backup/restore scripts/docs and rehearse only against disposable data.
+- **Next action:** validate crash/retry/idempotency behavior against real Redis; define queue lag/dead-letter alerting; add safe backup/restore scripts/docs and rehearse only against disposable data.
 - **Dependencies:** choose RPO/RTO, encryption/retention, network/proxy topology and operational owner before a live deployment.
-- **Acceptance/tests:** worker crash/restart does not silently lose accepted work; poison messages are visible; readiness fails on missing required dependencies; backup restores database and media in an isolated test.
+- **Acceptance/tests:** automated recovery, retry, poison-message and dependency-readiness tests pass; operational rehearsal demonstrates restart/outage behavior, alerts and database/media restore against isolated data.
 
 **OPS-02 — Production startup/configuration fail-closed policy**
 
-- **Status/root cause:** production Compose requests required secrets/secure cookies, but there is no complete application startup validation for every strong secret, proxy, Redis or origin assumption.
+- **Status/root cause:** `Settings` validates production-only secret, cookie, URL, database, Redis, proxy, encryption and provider assumptions at settings initialization; production Compose supplies required environment values. Deployment-specific values still need review.
 - **Start:** `backend/app/core/config.py`, `backend/app/main.py`, `deploy/docker-compose.prod.yml`, `deploy/README.md`.
-- **Next action:** define and validate production-only required settings and trusted network topology; remove ambiguous unsafe deployment paths only after testing.
+- **Next action:** verify the configured values against the approved deployment topology; do not treat template/sample CIDRs or placeholder provider endpoints as production-approved.
 - **Dependencies:** deployment owner and approved secret manager values (names only in docs).
 - **Acceptance/tests:** production startup rejects weak/missing secret, insecure cookie, invalid CORS and missing required Redis/proxy configuration; dev/test remains operable.
 
@@ -246,7 +246,7 @@ Priority order is release risk, not feature excitement. The tracker has task IDs
 
 **UX-01 — Reduce large JS bundle and complete accessibility/browser review**
 
-- **Status/root cause:** frontend build passes but current main JS chunk is 780.70 kB minified; no browser E2E was available.
+- **Status/root cause:** frontend build passes but the latest main JS chunk is 836.51 kB minified; no browser E2E was available.
 - **Start:** `frontend/src/App.tsx`, route pages, `frontend/vite.config.ts`.
 - **Next action:** use measured bundle analysis/code splitting after first browser workflows; avoid arbitrary chunk-limit increases.
 - **Dependencies:** browser/device testing environment.

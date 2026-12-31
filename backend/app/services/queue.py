@@ -13,13 +13,16 @@ _worker_started = False
 _lock = threading.Lock()
 
 
+class UnknownTaskError(LookupError):
+    pass
+
+
 def _run_task(task_name: str, payload: dict) -> None:
     from app.services import tasks
 
     handler = getattr(tasks, task_name, None)
     if handler is None:
-        logger.warning("Unknown task %s", task_name)
-        return
+        raise UnknownTaskError(task_name)
     handler(payload)
 
 

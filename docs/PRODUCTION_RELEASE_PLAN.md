@@ -1,10 +1,11 @@
 # MWOrigin Production Release Plan
 
-> **Handover update (2026-12-31):** Phases 1 and 2 have code-level implementations and local test
-> evidence. The migration graph now has one source head, `bizverify002`; fresh SQLite upgrade,
-> `alembic check`, rollback to the branch parent and re-upgrade pass. Payment provenance changes
-> are implemented and regression-tested locally. PostgreSQL, production evidence, deployment
-> topology/egress, and Phase 4 operations remain open. Commit/push authorization is not production
+> **Handover update (PR #1 merged as `3dedfd3`):** Phases 1 and 2 have code-level implementations and local
+> test evidence. The migration graph has one source head, `bizverify002`; fresh SQLite upgrade,
+> `alembic check`, rollback to the branch parent and re-upgrade pass. Payment provenance and queue
+> unknown-task/restart recovery changes pass local tests. The production Compose template includes
+> Redis, API, worker and dependency health checks; production deployment, PostgreSQL, topology/egress,
+> queue operations, backup/restore and alerts remain open. Commit/push authorization is not production
 > deployment authorization.
 > Consult the [next-agent handover](../MWORIGIN_NEXT_AGENT_HANDOVER.md) and
 > [completion tracker](../MWORIGIN_COMPLETION_TRACKER.md).
@@ -71,10 +72,12 @@
 - Enforce a single documented production deployment path; fail closed on missing secrets and insecure cookie/configuration settings.
 - Remove direct public access to the database and backend service ports; verify TLS, CORS, trusted proxy, security headers and outbound egress.
 - Add PostgreSQL backup schedule, retention, encryption and restore drills; verify file/object backup separately.
-- Wire the existing Redis worker runner into production operations; add database/queue readiness, durable jobs and worker lifecycle, retry/dead-letter visibility, structured redacted logs, metrics and alerts.
+- Validate the existing Redis worker runner and production Compose template in an approved staging environment; add queue lag/dead-letter visibility, metrics and alerts.
 - Rehearse schema rollout, smoke tests, rollback and incident response in staging.
 
-**Acceptance:** restore drill meets agreed RPO/RTO; worker restart/outage does not silently drop critical jobs; readiness fails when database/queue requirements are unavailable; staged deployment and rollback are demonstrated.
+**Local implementation status:** the runner uses a processing list with startup recovery, bounded retries and dead-letter handling; malformed and unknown tasks are dead-lettered. The production Compose template includes PostgreSQL, Redis, API and worker services with health checks, and `/ready` checks the database and configured Redis. Production settings validate required secret, origin, database, Redis, proxy, encryption and provider assumptions. Current queue semantics are at-least-once; local tests do not prove deployment behavior or eliminate duplicate execution.
+
+**Acceptance:** restore drill meets agreed RPO/RTO; worker restart/outage behavior and idempotency are verified; dead-letter/lag alerts work; readiness fails when required dependencies are unavailable; staged deployment and rollback are demonstrated.
 
 ### Phase 5 — Product expansion only after release gates
 

@@ -60,3 +60,44 @@ def test_worker_sends_malformed_message_to_dead_letter_queue():
     runner._process_message(client, "{not-json")
 
     assert client.queued == [("mw:tasks:dead", "{not-json")]
+
+
+def test_worker_dead_letters_unknown_task_without_retrying():
+    class RecordingRedis:
+        def __init__(self):
+            self.queued = []
+
+        def rpush(self, key, value):
+            self.queued.append((key, value))
+
+    client = RecordingRedis()
+    raw = json.dumps({"task": "missing_task", "payload": {}})
+
+    runner._process_message(client, raw)
+
+    assert client.queued == [("mw:tasks:dead", raw)]
+
+
+def test_worker_restart_recovers_unacknowledged_tasks():
+    class RecordingRedis:
+        def __init__(self):
+            self.pending = []
+            self.processing = [
+                "first",
+                "second",
+            ]
+
+        def rpoplpush(self, source, destination):
+            assert source == "mw:tasks:processing"
+            assert destination == "mw:tasks"
+            if not self.processing:
+                return None
+            raw = self.processing.pop()
+            self.pending.insert(0, raw)
+            return raw
+
+    client = RecordingRedis()
+
+    assert runner.recover_processing(client) == 2
+    assert client.processing == []
+    assert client.pending == ["first", "second"]

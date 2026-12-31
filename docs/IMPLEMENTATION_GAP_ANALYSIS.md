@@ -52,7 +52,7 @@ The following **13 material conflict clusters** were identified. Some are dated 
 | Analytics and recommendations | No complete unified system. | Site visits, ad events, CRM and commerce records remain separate; consent-aware event warehouse and evidence-based recommendation engine are not implemented. |
 | Developer test stores | Feature appears implemented in current code and tests. | Tracker's pending branch status needs reconciliation against exact branch-only delta. |
 | Business verification | Detailed feature requirements and application flow are documented; operational/provider guarantees remain gated. | GST lookup and email/SMS/malware/storage/provider claims require configured external services and launch evidence. |
-| Production operations | Partial/template only. | Durable queue, worker wiring, readiness, fail-closed configuration, backups/restore, alerts and rollback are pending release gates. |
+| Production operations | Partial; code/template foundations implemented locally. | The production Compose template wires Redis/API/worker with health checks; the runner recovers processing jobs, retries bounded failures and dead-letters poison/unknown jobs; production config validation and DB/Redis readiness exist. At-least-once semantics, idempotency, alerts, backups/restore, rollback and deployment evidence remain release gates. |
 | Provider integrations | Configuration/foundation only except local code paths. | No verified live Meta/Shopify/Zoho/WATI/Interakt/Zoko/Shiprocket/Unicommerce or payment connection. |
 | Public site/AdSense/Render | Public pages and deploy runbook are documented; external setup unverified. | No `render.yaml`; no verified Render/DNS deployment, approved CMP or active AdSense publisher acceptance. |
 

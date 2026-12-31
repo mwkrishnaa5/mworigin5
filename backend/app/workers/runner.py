@@ -8,7 +8,7 @@ import time
 
 from app.core.config import settings
 from app.core.logging import configure_logging
-from app.services.queue import _run_task
+from app.services.queue import UnknownTaskError, _run_task
 
 logger = logging.getLogger(__name__)
 MAX_TASK_ATTEMPTS = 5
@@ -32,6 +32,12 @@ def _process_message(client, raw_message: str) -> None:
 
     try:
         _run_task(message["task"], payload)
+    except UnknownTaskError:
+        logger.error(
+            "Unknown background task; moving it to dead letter queue task=%s",
+            message["task"],
+        )
+        client.rpush("mw:tasks:dead", raw_message)
     except Exception:
         attempts = message.get("attempts", 0) + 1
         message["attempts"] = attempts
@@ -44,6 +50,13 @@ def _process_message(client, raw_message: str) -> None:
             client.rpush("mw:tasks", serialized)
 
 
+def recover_processing(client) -> int:
+    recovered = 0
+    while client.rpoplpush("mw:tasks:processing", "mw:tasks"):
+        recovered += 1
+    return recovered
+
+
 def main() -> None:
     configure_logging()
     if not settings.redis_url:
@@ -51,8 +64,9 @@ def main() -> None:
     import redis
 
     client = redis.Redis.from_url(settings.redis_url)
-    while raw_message := client.rpoplpush("mw:tasks:processing", "mw:tasks"):
-        logger.warning("Requeued an unacknowledged background task after worker restart")
+    recovered = recover_processing(client)
+    if recovered:
+        logger.warning("Requeued %s unacknowledged background tasks after worker restart", recovered)
     logger.info("MinuteWay worker listening on mw:tasks")
     while True:
         raw_message = client.brpoplpush("mw:tasks", "mw:tasks:processing", timeout=5)
