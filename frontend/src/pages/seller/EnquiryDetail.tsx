@@ -15,6 +15,7 @@ export default function SellerEnquiryDetail() {
   const [actionError, setActionError] = useState('')
   const [actionInfo, setActionInfo] = useState('')
   const [busy, setBusy] = useState(false)
+  const [checkoutShareUrl, setCheckoutShareUrl] = useState('')
 
   async function updateStatus(status: string) {
     setBusy(true)
@@ -75,6 +76,25 @@ export default function SellerEnquiryDetail() {
     }
   }
 
+  async function createCheckoutLink() {
+    setBusy(true)
+    setActionError('')
+    setCheckoutShareUrl('')
+    try {
+      const result = await api.post<{ token: string; url: string; expires_at: string }>(`/seller/enquiries/${id}/checkout-link`)
+      const checkoutUrl = new URL(result.url, window.location.origin).toString()
+      const message = `Hello ${data?.contact_name || 'there'}, here is your MWOrigin checkout link for enquiry ${data?.number || ''}: ${checkoutUrl}. Please review the products, final prices and delivery details before placing your order. This link expires in 24 hours.`
+      const phone = (data?.contact_phone || '').replace(/\\D/g, '')
+      if (!phone) throw new Error('The buyer has not shared a WhatsApp phone number')
+      setCheckoutShareUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`)
+      setActionInfo('Checkout link created. Open WhatsApp to send it to the buyer.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not create checkout link')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (loading) return <PageLoader />
   if (error || !data) return <ErrorNote message={error ?? 'Enquiry not found'} />
 
@@ -88,6 +108,8 @@ export default function SellerEnquiryDetail() {
         </div>
         <div className="row">
           {data.contact_phone ? <button className="btn btn-primary btn-sm" onClick={() => void openCustomerWhatsApp()}>WhatsApp buyer</button> : null}
+          {data.contact_phone ? <button className="btn btn-ghost btn-sm" onClick={() => void createCheckoutLink()} disabled={busy}>Create checkout link</button> : null}
+          {checkoutShareUrl ? <a className="btn btn-primary btn-sm" href={checkoutShareUrl} target="_blank" rel="noreferrer">Send checkout link on WhatsApp</a> : null}
           <button className="btn btn-ghost btn-sm" onClick={() => void updateStatus('contacted')} disabled={busy}>Mark contacted</button>
           <button className="btn btn-ghost btn-sm" onClick={() => void updateStatus('closed')} disabled={busy}>Close</button>
         </div>
