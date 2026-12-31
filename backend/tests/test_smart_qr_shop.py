@@ -99,3 +99,40 @@ def test_product_qr_is_independent_of_rack_and_revocation(client):
 def test_invalid_qr_tokens_are_not_resolved(client):
     response = client.get("/api/v1/public/qr/racks/not-a-valid-token")
     assert response.status_code == 404
+
+
+
+def test_rack_qr_rotation_invalidates_old_token(client):
+    seller_headers, _product = seller_with_product(client, "Rotate Shop")
+    rack = client.post(
+        "/api/v1/seller/qr-shop/racks",
+        json={"name": "Rack Rotate"},
+        headers=seller_headers,
+    ).json()
+    old_token = rack["qr_path"].rsplit("/", 1)[-1]
+    rotated = client.post(
+        f"/api/v1/seller/qr-shop/racks/{rack['id']}/rotate-qr",
+        headers=seller_headers,
+    )
+    assert rotated.status_code == 200, rotated.text
+    new_token = rotated.json()["qr_path"].rsplit("/", 1)[-1]
+    assert new_token != old_token
+    assert client.get(f"/api/v1/public/qr/racks/{old_token}").status_code == 404
+    assert client.get(f"/api/v1/public/qr/racks/{new_token}").status_code == 200
+
+
+def test_product_qr_can_be_revoked(client):
+    seller_headers, product = seller_with_product(client, "Revoke Shop")
+    created = client.post(
+        f"/api/v1/seller/qr-shop/products/{product['id']}/qr",
+        json={},
+        headers=seller_headers,
+    )
+    assert created.status_code == 201, created.text
+    token = created.json()["qr_path"].rsplit("/", 1)[-1]
+    revoked = client.delete(
+        f"/api/v1/seller/qr-shop/products/{product['id']}/qr/{created.json()['id']}",
+        headers=seller_headers,
+    )
+    assert revoked.status_code == 204
+    assert client.get(f"/api/v1/public/qr/products/{token}").status_code == 404
