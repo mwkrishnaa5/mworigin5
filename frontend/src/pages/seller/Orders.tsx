@@ -7,6 +7,11 @@ import type { Order, OrderComplaint, Page, SellerWebsite } from '../../lib/types
 import { useApi } from '../../lib/useApi'
 
 const STATUSES = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled', 'returned']
+function whatsappNumber(phone: string): string {
+  const digits = phone.replace(/\\D/g, '')
+  return digits.length === 10 ? `91${digits}` : digits
+}
+
 export default function SellerOrders() {
   const [params] = useSearchParams()
   const [status, setStatus] = useState('')
