@@ -1,6 +1,6 @@
 # MWOrigin Smart QR Shop — implementation contract
 
-**Status:** Foundation specification; not a claim that the feature is implemented.
+**Status:** Foundation + direct seller-checkout handoff implemented on the feature branch; production readiness and full variant/cart/WhatsApp/payment-provider work remain incomplete.
 **Target branch:** `feat/smart-qr-shop-foundation`
 
 ## Product outcome
@@ -91,4 +91,4 @@ Token material should be generated with a cryptographically secure random source
 
 ## Definition of done
 
-The MVP is done only when a seller can create a rack, assign existing products/variants, print a rack QR, scan it as a customer, see only that rack's current products, scan a product QR after moving the item to another rack, and complete a seller-owned checkout without creating duplicate product/order/payment records. All automated checks and tenant-isolation tests must pass. A document or UI mock alone does not meet this definition.
+The MVP is not yet complete. Current branch supports rack/product QR resolution and an eligible direct handoff to the existing seller checkout. Remaining acceptance work includes product-variant-aware price and order snapshots, rack multi-item cart, end-to-end browser checkout tests, expanded analytics/deduplication, and any authorized WhatsApp/payment-provider integration. All automated checks and tenant-isolation tests must pass. A document or UI mock alone does not meet this definition.
