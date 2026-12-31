@@ -1,5 +1,6 @@
 from app.models import Enquiry, Seller
 from tests.conftest import auth_headers, create_product, make_admin, register
+from tests.test_seller_website import create_website
 
 
 def setup_market(client):
@@ -207,6 +208,43 @@ def test_whatsapp_connection_and_handoff(client):
     assert disabled.status_code == 200
     blocked = client.get(f"/api/v1/enquiries/{created['id']}/whatsapp", headers=ch)
     assert blocked.json()["url"] == ""
+
+
+
+def test_seller_can_create_checkout_link_for_own_enquiry(client):
+    (_, seller_headers, product, _), _ = setup_market(client)
+    website = create_website(client, seller_headers, slug="seller-checkout-link")
+    assert website.status_code == 201, website.text
+    assert client.post("/api/v1/seller/website/publish", headers=seller_headers).status_code == 200
+
+    customer = register(client, email="checkout-link-buyer@example.com", name="Checkout Buyer")
+    customer_headers = auth_headers(customer["id"], "customer")
+    created = client.post(
+        "/api/v1/enquiries",
+        json={
+            "items": [{"product_id": product["id"], "quantity": 2}],
+            "contact_name": "Checkout Buyer",
+            "contact_email": "checkout-link-buyer@example.com",
+            "contact_phone": "9999999999",
+            "idempotency_key": "seller-checkout-link-001",
+        },
+        headers=customer_headers,
+    )
+    assert created.status_code == 201, created.text
+    enquiry_id = created.json()["enquiries"][0]["id"]
+
+    link = client.post(
+        f"/api/v1/seller/enquiries/{enquiry_id}/checkout-link",
+        headers=seller_headers,
+    )
+    assert link.status_code == 200, link.text
+    body = link.json()
+    assert body["token"]
+    assert body["url"].startswith("/site/seller-checkout-link/checkout?handoff=")
+
+    checkout = client.get(f"/api/v1/public{body['url']}")
+    assert checkout.status_code == 200, checkout.text
+    assert checkout.json()["items"][0]["product_id"] == product["id"]
 
 
 def test_customer_cannot_read_another_customers_enquiry(client):
