@@ -27,6 +27,7 @@ export default function SellerOrders() {
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
+  const [paymentShareUrl, setPaymentShareUrl] = useState('')
 
   useEffect(() => {
     if (!selected) return
@@ -87,6 +88,26 @@ export default function SellerOrders() {
       setMessage('Payment confirmed after seller reconciliation.')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not confirm payment')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function generatePaymentLink() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    setPaymentShareUrl('')
+    try {
+      const result = await api.post<{ url: string; order_number: string; total_paise: number }>(`/seller/orders/${selected.id}/payment-link`)
+      const customerUrl = new URL(result.url, window.location.origin).toString()
+      const phone = selected.customer_phone.replace(/\\D/g, '')
+      const message = `Hello ${selected.customer_name}, please pay ₹${(result.total_paise / 100).toFixed(2)} for MWOrigin order ${result.order_number} using PhonePe or any UPI app: ${customerUrl}. After payment, submit your UPI transaction reference on that page so we can reconcile it.`
+      setPaymentShareUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage('UPI payment link is ready. Open WhatsApp to send it to the customer.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not create payment link')
     } finally {
       setBusy(false)
     }
@@ -270,6 +291,26 @@ export default function SellerOrders() {
                   >
                     Confirm reconciled payment
                   </button>
+                ) : null}
+                {selected.payment_status !== 'paid' && website?.upi_id ? (
+                  <button className="btn btn-primary btn-sm mt-1" disabled={busy} onClick={() => void generatePaymentLink()}>
+                    Generate UPI payment link
+                  </button>
+                ) : null}
+                {paymentShareUrl ? (
+                  <a className="btn btn-ghost btn-sm mt-1" href={paymentShareUrl} target="_blank" rel="noreferrer">
+                    Send payment link on WhatsApp
+                  </a>
+                ) : null}
+                {selected.payment_status === 'paid' && selected.website_slug ? (
+                  <a
+                    className="btn btn-primary btn-sm mt-1"
+                    href={`https://wa.me/${selected.customer_phone.replace(/\\D/g, '')}?text=${encodeURIComponent(`Payment is confirmed for MWOrigin order ${selected.number}. Your invoice and live order tracking are available here: ${window.location.origin}/site/${selected.website_slug}/order/${selected.public_token}`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Send invoice + tracking on WhatsApp
+                  </a>
                 ) : null}
               </div>
 
