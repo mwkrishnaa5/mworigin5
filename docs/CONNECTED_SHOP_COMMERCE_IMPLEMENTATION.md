@@ -1,0 +1,53 @@
+# Connected Shop Commerce — implementation audit
+
+Branch: `feat/connected-shop-payment-links`
+
+This change extends the existing seller website, enquiry, order, UPI and tracking modules. It does not create duplicate seller, product, order or customer identities.
+
+## End-to-end flow now covered by code
+
+1. Seller publishes the existing MWOrigin storefront and configures the seller's UPI ID.
+2. Seller downloads a printable SVG Shop QR from Seller → Website. The QR opens the published storefront.
+3. Customer browses the storefront and can use the existing WhatsApp contact and browser-persistent shop cart.
+4. For an existing MWOrigin enquiry, the seller can create a single-use checkout handoff (24-hour expiry) and open a pre-filled WhatsApp message to send the link.
+5. Customer opens the storefront checkout, reviews the current catalogue prices and delivery details, and creates an order.
+6. Seller can generate a UPI payment link from the order. The link opens the existing public order page, which presents a UPI intent that can be opened by PhonePe or another installed UPI app.
+7. Customer submits the UPI transaction reference on the order page. Seller checks their own UPI/bank account and confirms the payment in Seller Orders.
+8. The public invoice endpoint is available after seller payment confirmation, or after COD delivery confirmation. The seller can open a pre-filled WhatsApp message containing the order tracking page, where the invoice and live order status are available.
+9. Seller continues to update packing, courier, tracking number and tracking URL through the existing order workflow.
+
+## Files changed
+
+- `backend/app/api/v1/seller_website.py`: authenticated printable SVG shop QR endpoint.
+- `backend/app/api/v1/seller_enquiries.py`: seller-initiated, expiring enquiry checkout handoff.
+- `backend/app/api/v1/seller_commerce.py`: seller-generated UPI payment-link action on an existing order.
+- `backend/app/api/v1/commerce_public.py`: customer invoice access gated until payment/COD delivery confirmation.
+- `frontend/src/pages/seller/Website.tsx`: shop QR preview and download.
+- `frontend/src/pages/seller/EnquiryDetail.tsx`: create and send enquiry checkout link through WhatsApp.
+- `frontend/src/pages/seller/Orders.tsx`: generate/share UPI link and share invoice/tracking after payment confirmation.
+- `frontend/src/pages/customer/SiteOrderTracking.tsx`: PhonePe/UPI payment action, UPI transaction reference and paid-invoice visibility.
+- Tests added/updated in `backend/tests/test_seller_website.py`, `backend/tests/test_enquiries.py` and `backend/tests/test_commerce.py`.
+
+## Important boundaries — do not overstate readiness
+
+- **UPI is direct seller-to-customer payment, not a payment gateway.** The generated UPI intent opens PhonePe/another UPI app. The customer enters the UTR/reference; the seller must independently reconcile the transaction and confirm it. A submitted reference is not proof of payment. There is no PhonePe/Razorpay webhook or automatic payment capture in this change.
+- WhatsApp actions open a pre-filled `wa.me` message. The seller must press Send. WhatsApp Cloud API automated sending is not implemented.
+- The current shop cart uses browser local storage. It survives navigation and browser restarts on the same device/browser, but is not yet a server-synced cross-device cart.
+- Seller-generated enquiry checkout links use the current published catalogue prices. They do not yet bind a custom quotation's line-price, tax and freight snapshots into the checkout. If a negotiated quote differs from catalogue pricing, the seller must not send this link as a final-price checkout until that quote-pricing integration is completed.
+- Existing courier name, AWB/tracking number and tracking URL are seller-entered. Automatic courier booking and carrier webhooks still require carrier integrations and credentials.
+- Shop QR is implemented. Rack-level and product-level QR identities, geofenced 100m experiences and in-store scan-to-sale reconciliation remain future work.
+- The QR endpoint selects the request origin only when it matches configured CORS origins; otherwise it uses the configured HTTPS frontend origin. Confirm the production CORS list contains the canonical MWOrigin domain before printing stickers.
+
+## Verification status
+
+Automated tests were added/updated, but they have **not yet been executed in this environment**. The feature branch must pass backend tests, frontend TypeScript/tests/build, migration validation and production configuration checks before merge/deployment. Do not deploy this branch as production-ready until those checks pass.
+
+## Required follow-up for full production automation
+
+1. Implement quotation snapshot checkout (line price, tax, shipping, expiry and accepted quote identity).
+2. Decide and implement server-side customer cart sync across devices, if required.
+3. Integrate an authorized payment provider / merchant setup with signed webhook verification and settlement model before claiming automatic PhonePe payment verification.
+4. Integrate WhatsApp Cloud API with opt-in/template rules if automatic messages are required.
+5. Integrate courier APIs/webhooks and test tracking event authenticity.
+6. Add rack/product QR, store-radius privacy/permission handling, and scan-to-sale attribution.
+7. Run full CI and browser acceptance tests against a staging deployment before production rollout.
