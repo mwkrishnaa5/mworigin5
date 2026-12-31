@@ -1,10 +1,12 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../../lib/api'
 
-type Rack = { id: string; name: string; description: string; status: string; item_count: number; qr_path?: string; qr_svg_data_uri?: string }\ntype ProductRow = { id: string; name: string; sku: string; status: string }
+type Rack = { id: string; name: string; description: string; status: string; item_count: number; qr_path?: string; qr_svg_data_uri?: string }
+type ProductRow = { id: string; name: string; sku: string; status: string }
 
 export default function SellerQrShop() {
-  const [racks, setRacks] = useState<Rack[]>([])\n  const [products, setProducts] = useState<ProductRow[]>([])
+  const [racks, setRacks] = useState<Rack[]>([])
+  const [products, setProducts] = useState<ProductRow[]>([])
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [productId, setProductId] = useState('')
@@ -19,6 +21,8 @@ export default function SellerQrShop() {
     try {
       const rows = await api.get<Rack[]>('/seller/qr-shop/racks')
       setRacks(rows)
+      const productPage = await api.get<{ items: ProductRow[] }>('/seller/products?page=1&page_size=50')
+      setProducts(productPage.items)
       if (!rackId && rows.length) setRackId(rows[0].id)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not load racks.')
