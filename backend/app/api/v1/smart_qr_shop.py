@@ -291,7 +291,8 @@ def qr_analytics(seller: CurrentSeller, db: Session = Depends(get_db)):
     return {"totals": totals, "evidence_note": "QR scans and views are engagement events, not proof of payment or sale."}
 
 
-def _public_product(product: Product, variant: ProductVariant | None = None) -> dict:
+def _public_product(db: Session, product: Product, variant: ProductVariant | None = None) -> dict:
+    variants = [variant] if variant else db.query(ProductVariant).filter(ProductVariant.product_id == product.id).order_by(ProductVariant.name).all()
     return {
         "id": product.id,
         "name": product.name,
@@ -303,6 +304,10 @@ def _public_product(product: Product, variant: ProductVariant | None = None) -> 
             {"id": variant.id, "name": variant.name, "sku": variant.sku, "price_paise": variant.price_paise}
             if variant else None
         ),
+        "variants": [
+            {"id": item.id, "name": item.name, "sku": item.sku, "price_paise": item.price_paise, "stock_status": item.stock_status}
+            for item in variants
+        ],
     }
 
 
@@ -402,7 +407,7 @@ def resolve_rack_qr(token: str, db: Session = Depends(get_db)):
         .all()
     )
     db.commit()
-    products = [_public_product(product, variant) for _item, product, variant in items]
+    products = [_public_product(db, product, variant) for _item, product, variant in items]
     return {"rack": {"name": rack.name, "description": rack.description}, "products": products}
 
 
