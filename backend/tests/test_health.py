@@ -21,4 +21,5 @@ def test_readiness_fails_when_redis_is_unavailable(client, monkeypatch):
     response = client.get("/ready")
 
     assert response.status_code == 503
-    assert response.json()["detail"] == "A required dependency is unavailable"
+    assert response.json()["detail"]["status"] == "not_ready"
+    assert response.json()["detail"]["dependencies"]["redis"]["status"] == "not_ready"

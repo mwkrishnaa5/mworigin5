@@ -28,7 +28,7 @@ def upgrade() -> None:
         batch.add_column(sa.Column("return_policy", sa.String(length=300), nullable=False, server_default=""))
         batch.add_column(sa.Column("delivery_cities", sa.String(length=300), nullable=False, server_default=""))
         batch.add_column(sa.Column("packaging_details", sa.String(length=300), nullable=False, server_default=""))
-        batch.add_column(sa.Column("price_breaks", sa.JSON(), nullable=False, server_default="[]"))
+        batch.add_column(sa.Column("price_breaks", sa.JSON(), nullable=False, server_default=sa.text("'[]'")))
 
     with op.batch_alter_table("enquiries") as batch:
         batch.add_column(sa.Column("target_price_paise", sa.Integer(), nullable=True))

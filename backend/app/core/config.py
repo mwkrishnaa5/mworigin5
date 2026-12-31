@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     trusted_proxy_cidrs: str = ""
     test_store_log_requests_per_minute: int = 30
     require_external_order_signature: bool = False
+    external_order_event_max_age_seconds: int = 300
+    queue_max_attempts: int = 5
     seed_on_startup: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

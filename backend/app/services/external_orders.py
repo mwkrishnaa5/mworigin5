@@ -1,9 +1,10 @@
 import secrets
-from datetime import timedelta
+from datetime import timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.errors import NotFound, ValidationError
 from app.core.utils import utcnow
 from app.models import (
@@ -163,6 +164,48 @@ def _payment_status_for(event: str, requested: str | None, current: str) -> str:
     return EVENT_PAYMENT_STATUS.get(event, current)
 
 
+_STATUS_RANK = {
+    "pending": 0,
+    "confirmed": 1,
+    "packed": 2,
+    "shipped": 3,
+    "delivered": 4,
+}
+_TERMINAL_STATUSES = {"cancelled", "returned"}
+
+
+def _monotonic_order_status(current: str, requested: str) -> str:
+    if current in _TERMINAL_STATUSES:
+        if requested != current:
+            raise ValidationError(
+                f"Terminal external order state {current} cannot regress or change"
+            )
+        return current
+    if requested not in _STATUS_RANK and requested not in _TERMINAL_STATUSES:
+        return current
+    if requested in _TERMINAL_STATUSES:
+        return requested
+    if _STATUS_RANK[requested] < _STATUS_RANK.get(current, 0):
+        raise ValidationError(
+            f"External order state cannot move backward from {current} to {requested}"
+        )
+    return requested
+
+
+def _monotonic_payment_status(current: str, requested: str) -> str:
+    if requested not in {"pending", "paid", "cod_pending", "refunded", "failed"}:
+        return current
+    if current == "refunded":
+        if requested != "refunded":
+            raise ValidationError("Refunded external payment state cannot regress")
+        return current
+    if current == "paid" and requested in {"pending", "cod_pending", "failed"}:
+        raise ValidationError(
+            f"Paid external payment state cannot move to {requested}"
+        )
+    return requested
+
+
 def record_event(
     db: Session, *, seller: Seller, payload: ExternalOrderEventIn, signature_verified: bool
 ) -> tuple[ExternalCheckoutReferral, ExternalOrderEvent, bool]:
@@ -178,6 +221,17 @@ def record_event(
         raise NotFound("Referral not found for this supplier")
 
     occurred_at = payload.occurred_at or utcnow()
+    if occurred_at.tzinfo is None:
+        occurred_at = occurred_at.replace(tzinfo=timezone.utc)
+    else:
+        occurred_at = occurred_at.astimezone(timezone.utc)
+    if settings.environment.strip().lower() in {"prod", "production"}:
+        age_seconds = (utcnow() - occurred_at).total_seconds()
+        max_age = max(60, settings.external_order_event_max_age_seconds)
+        if age_seconds < -300 or age_seconds > max_age:
+            raise ValidationError(
+                "External order event timestamp is outside the accepted replay window"
+            )
     event_key = payload.event_id or (
         f"{payload.supplier_order_id}:{payload.event}:{occurred_at.isoformat()}"
     )
@@ -191,6 +245,26 @@ def record_event(
     )
     if existing:
         return referral, existing, True
+
+    latest_event = (
+        db.query(ExternalOrderEvent)
+        .filter(ExternalOrderEvent.referral_id == referral.id)
+        .order_by(
+            ExternalOrderEvent.occurred_at.desc(),
+            ExternalOrderEvent.created_at.desc(),
+        )
+        .first()
+    )
+    if latest_event:
+        latest_at = latest_event.occurred_at
+        if latest_at.tzinfo is None:
+            latest_at = latest_at.replace(tzinfo=timezone.utc)
+        else:
+            latest_at = latest_at.astimezone(timezone.utc)
+        if occurred_at < latest_at:
+            raise ValidationError(
+                "External order event is older than the latest supplier event"
+            )
 
     order_status = _order_status_for(payload.event, payload.status, referral.status)
     payment_status = _payment_status_for(payload.event, payload.payment_status, referral.payment_status)
@@ -241,8 +315,11 @@ def record_event(
                 )
         record_order_created(db, order)
     else:
-        order.status = order_status or order.status
-        order.payment_status = payment_status or order.payment_status
+        order.status = _monotonic_order_status(order.status, order_status or order.status)
+        order.payment_status = _monotonic_payment_status(
+            order.payment_status,
+            payment_status or order.payment_status,
+        )
         if amount_paise:
             order.subtotal_paise = amount_paise
             order.total_paise = amount_paise

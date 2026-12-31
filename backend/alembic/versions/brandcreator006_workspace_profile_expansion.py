@@ -28,8 +28,8 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("state", sa.String(length=100), nullable=False, server_default=""))
         batch_op.add_column(sa.Column("country", sa.String(length=100), nullable=False, server_default="India"))
         batch_op.add_column(sa.Column("phone", sa.String(length=20), nullable=False, server_default=""))
-        batch_op.add_column(sa.Column("languages", sa.JSON(), nullable=False, server_default="[]"))
-        batch_op.add_column(sa.Column("interests", sa.JSON(), nullable=False, server_default="[]"))
+        batch_op.add_column(sa.Column("languages", sa.JSON(), nullable=False, server_default=sa.text("'[]'")))
+        batch_op.add_column(sa.Column("interests", sa.JSON(), nullable=False, server_default=sa.text("'[]'")))
         batch_op.add_column(sa.Column("profile_image_path", sa.String(length=300), nullable=False, server_default=""))
         batch_op.add_column(sa.Column("website_url", sa.String(length=500), nullable=False, server_default=""))
         batch_op.add_column(sa.Column("availability", sa.String(length=30), nullable=False, server_default="available"))
@@ -38,9 +38,9 @@ def upgrade() -> None:
     with op.batch_alter_table("brand_campaigns") as batch_op:
         batch_op.add_column(sa.Column("target_state", sa.String(length=100), nullable=False, server_default=""))
         batch_op.add_column(sa.Column("target_country", sa.String(length=100), nullable=False, server_default="India"))
-        batch_op.add_column(sa.Column("target_languages", sa.JSON(), nullable=False, server_default="[]"))
-        batch_op.add_column(sa.Column("target_age_groups", sa.JSON(), nullable=False, server_default="[]"))
-        batch_op.add_column(sa.Column("deliverables", sa.JSON(), nullable=False, server_default="[]"))
+        batch_op.add_column(sa.Column("target_languages", sa.JSON(), nullable=False, server_default=sa.text("'[]'")))
+        batch_op.add_column(sa.Column("target_age_groups", sa.JSON(), nullable=False, server_default=sa.text("'[]'")))
+        batch_op.add_column(sa.Column("deliverables", sa.JSON(), nullable=False, server_default=sa.text("'[]'")))
 
 
 def downgrade() -> None:

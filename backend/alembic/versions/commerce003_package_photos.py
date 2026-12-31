@@ -19,7 +19,7 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     op.add_column(
         "orders",
-        sa.Column("package_photos", sa.JSON(), nullable=False, server_default="[]"),
+        sa.Column("package_photos", sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
     )
 
 

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import APP_CATEGORIES
 from app.core.errors import ValidationError
-from app.core.utils import utcnow
+from app.core.utils import new_id, utcnow
 from app.core.webhook_urls import parse_webhook_url
 from app.models import (
     App,
@@ -426,6 +426,8 @@ def install(
     scopes: list[str] | None,
     config: dict | None,
 ) -> AppInstallation:
+    if app.status != "approved":
+        raise ValidationError("Only approved apps can be installed")
     profile = seller_profile(db, seller)
     comp = compatibility(app, profile)
     if not comp["compatible"]:
@@ -498,6 +500,8 @@ def update_installation(
     scopes: list[str] | None = None,
     installed_version: str | None = None,
 ) -> AppInstallation:
+    if app.status != "approved":
+        raise ValidationError("Suspended or unapproved apps cannot be configured")
     installation = (
         db.query(AppInstallation)
         .filter(AppInstallation.app_id == app.id, AppInstallation.seller_id == seller.id)
@@ -558,6 +562,10 @@ def dispatch_app_event(db: Session, seller_id: str, event: str, payload: dict) -
     )
     count = 0
     for installation, app in rows:
+        if app.status != "approved":
+            installation.enabled = False
+            installation.status = "suspended"
+            continue
         if not app.extension_slots:
             continue
         config = installation.config or {}
@@ -568,6 +576,10 @@ def dispatch_app_event(db: Session, seller_id: str, event: str, payload: dict) -
             parse_webhook_url(url)
         except ValueError:
             report_error(db, seller, app, "Webhook URL is invalid or unsafe.")
+            continue
+        secret = str(config.get("webhook_secret") or "").strip()
+        if len(secret) < 16:
+            report_error(db, seller, app, "Webhook secret is missing or too short.")
             continue
         _event(
             db, app, seller, installation,
@@ -581,8 +593,7 @@ def dispatch_app_event(db: Session, seller_id: str, event: str, payload: dict) -
                 "installation_id": installation.id,
                 "event": event,
                 "payload": payload,
-                "url": url,
-                "secret": config.get("webhook_secret") or "",
+                "delivery_id": new_id(),
             },
         )
         count += 1

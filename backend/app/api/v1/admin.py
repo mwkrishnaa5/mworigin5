@@ -1882,10 +1882,30 @@ def review_app(
         app.status = "rejected"
         app.rejection_reason = payload.reason.strip() or "Did not meet marketplace requirements."
         body = f"Your app '{app.name}' was rejected: {app.rejection_reason}"
+    elif payload.action == "request_changes":
+        app.status = "changes_requested"
+        app.rejection_reason = payload.reason.strip() or "Changes requested before approval."
+        body = f"Your app '{app.name}' needs changes: {app.rejection_reason}"
     else:
         app.status = "suspended"
         app.rejection_reason = payload.reason.strip()
         body = f"Your app '{app.name}' was suspended: {app.rejection_reason}"
+    if payload.action in {"reject", "suspend", "request_changes"}:
+        db.query(AppInstallation).filter(AppInstallation.app_id == app.id).update(
+            {
+                AppInstallation.enabled: False,
+                AppInstallation.status: "suspended",
+            },
+            synchronize_session=False,
+        )
+    elif payload.action == "approve":
+        db.query(AppInstallation).filter(AppInstallation.app_id == app.id).update(
+            {
+                AppInstallation.enabled: True,
+                AppInstallation.status: "active",
+            },
+            synchronize_session=False,
+        )
     app.reviewed_by = admin.id
     app.reviewed_at = utcnow()
     notify(db, app.developer_user_id, "app.reviewed", "App review decision", body, "/developer/apps")

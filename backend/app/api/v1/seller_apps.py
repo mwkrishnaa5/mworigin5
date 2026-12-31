@@ -31,13 +31,16 @@ def _app_out(app: App) -> AppOut:
 
 
 def _installation_out(row: AppInstallation) -> AppInstallationOut:
+    safe_config = dict(row.config or {})
+    if "webhook_secret" in safe_config:
+        safe_config["webhook_secret"] = "[stored-secret]"
     return AppInstallationOut(
         id=row.id,
         app_id=row.app_id,
         status=row.status,
         enabled=row.enabled,
         scopes=row.scopes or [],
-        config=row.config or {},
+        config=safe_config,
         installed_version=row.installed_version or "",
         subscription_status=row.subscription_status,
         trial_ends_at=row.trial_ends_at,
@@ -83,6 +86,23 @@ def _recommendation_out(row: dict) -> AppRecommendationOut:
 def _app_by_slug(db: Session, slug: str) -> App:
     app = db.query(App).filter(App.slug == slug, App.status == "approved").first()
     if not app:
+        raise NotFound("App not found")
+    return app
+
+
+def _app_for_installation(db: Session, seller_id: str, slug: str) -> App:
+    app = db.query(App).filter(App.slug == slug).first()
+    if not app:
+        raise NotFound("App not found")
+    installation = (
+        db.query(AppInstallation)
+        .filter(
+            AppInstallation.app_id == app.id,
+            AppInstallation.seller_id == seller_id,
+        )
+        .first()
+    )
+    if not installation:
         raise NotFound("App not found")
     return app
 
@@ -258,7 +278,7 @@ def uninstall(
     user: CurrentUser,
     db: Session = Depends(get_db),
 ):
-    app = _app_by_slug(db, slug)
+    app = _app_for_installation(db, seller.id, slug)
     app_service.uninstall(db, seller, app)
     audit.record(db, user, "app.uninstalled", "app", app.id)
     db.commit()
@@ -273,7 +293,7 @@ def update_installation(
     user: CurrentUser,
     db: Session = Depends(get_db),
 ):
-    app = _app_by_slug(db, slug)
+    app = _app_for_installation(db, seller.id, slug)
     installation = app_service.update_installation(
         db,
         seller,

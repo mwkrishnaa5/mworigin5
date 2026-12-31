@@ -74,6 +74,8 @@ import CreatorDiscovery from './pages/customer/CreatorDiscovery'
 import CreatorSocialPlatform from './pages/customer/CreatorSocialPlatform'
 import CreatorPortfolio from './pages/customer/CreatorPortfolio'
 import BrandCreatorDiscovery from './pages/brand/CreatorDiscovery'
+import BrandDiscovery from './pages/customer/BrandDiscovery'
+import BrandPage from './pages/customer/BrandPage'
 import { SellerAiAssistant, SellerCrm, SellerLeads, SellerShipping, SellerUnavailable } from './pages/seller/Crm'
 import {
   CampaignManager,
@@ -120,6 +122,8 @@ export default function App() {
         <Route path="creator/register" element={<CreatorAuth initialMode="register" />} />
         <Route path="creators" element={<CreatorDiscovery />} />
         <Route path="creators/:id" element={<CreatorPortfolio />} />
+        <Route path="brands" element={<BrandDiscovery />} />
+        <Route path="brands/:slug" element={<BrandPage />} />
         <Route path="account/profile" element={<RequireAuth roles={['customer']}><AccountProfile /></RequireAuth>} />
         <Route path="account/orders" element={<RequireAuth roles={['customer']}><MyOrders /></RequireAuth>} />
         <Route path="account/enquiries" element={<RequireAuth roles={['customer', 'admin']}><MyEnquiries /></RequireAuth>} />

@@ -11,7 +11,7 @@ from app.core.logging import configure_logging
 from app.services.queue import UnknownTaskError, _run_task
 
 logger = logging.getLogger(__name__)
-MAX_TASK_ATTEMPTS = 5
+MAX_TASK_ATTEMPTS = max(1, settings.queue_max_attempts)
 
 
 def _process_message(client, raw_message: str) -> None:

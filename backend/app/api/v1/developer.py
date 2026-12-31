@@ -324,13 +324,21 @@ def write_test_store_log(
 @router.patch("/apps/{app_id}", response_model=AppOut)
 def update_app(app_id: str, payload: AppUpdateIn, user: CurrentDeveloper, db: Session = Depends(get_db)):
     app = _owned_app(db, user, app_id)
-    if app.status == "approved":
-        raise ValidationError("Approved apps cannot be edited; contact support for a new review")
     data = payload.model_dump(exclude_unset=True)
     for field, value in data.items():
         if isinstance(value, str):
             value = value.strip()
         setattr(app, field, value)
+    if app.status == "approved":
+        app.status = "changes_requested"
+        app.rejection_reason = "Version update submitted for re-review"
+        db.query(AppInstallation).filter(AppInstallation.app_id == app.id).update(
+            {
+                AppInstallation.enabled: False,
+                AppInstallation.status: "suspended",
+            },
+            synchronize_session=False,
+        )
     audit.record(db, user, "app.updated", "app", app.id, {"fields": sorted(data)})
     db.commit()
     return AppOut.model_validate(app)
@@ -339,8 +347,10 @@ def update_app(app_id: str, payload: AppUpdateIn, user: CurrentDeveloper, db: Se
 @router.post("/apps/{app_id}/submit", response_model=AppOut)
 def submit_app(app_id: str, user: CurrentDeveloper, db: Session = Depends(get_db)):
     app = _owned_app(db, user, app_id)
-    if app.status not in ("draft", "rejected"):
-        raise ValidationError("Only draft or rejected apps can be submitted")
+    if app.status not in ("draft", "rejected", "changes_requested"):
+        raise ValidationError(
+            "Only draft, rejected, or changes-requested apps can be submitted"
+        )
     if not app.scopes:
         raise ValidationError("Choose at least one permission scope before submitting")
     app.status = "pending"
@@ -374,6 +384,9 @@ def create_oauth_client(
     app = _owned_app(db, user, app_id)
     if app.status != "approved":
         raise ValidationError("OAuth clients can be created after the app is approved")
+    requested_scopes = payload.scopes or app.scopes
+    if not set(requested_scopes).issubset(set(app.scopes or [])):
+        raise ValidationError("Requested OAuth scopes exceed the app's approved scopes")
     client_id = "mwc_" + secrets.token_hex(12)
     client_secret = "mws_" + secrets.token_urlsafe(32)
     db.add(
@@ -382,7 +395,7 @@ def create_oauth_client(
             client_id=client_id,
             client_secret_hash=hashlib.sha256(client_secret.encode()).hexdigest(),
             redirect_uris=payload.redirect_uris,
-            scopes=payload.scopes or app.scopes,
+            scopes=requested_scopes,
         )
     )
     audit.record(db, user, "oauth_client.created", "app", app.id, {"client_id": client_id})
@@ -391,7 +404,7 @@ def create_oauth_client(
         client_id=client_id,
         client_secret=client_secret,
         redirect_uris=payload.redirect_uris,
-        scopes=payload.scopes or app.scopes,
+        scopes=requested_scopes,
     )
 
 

@@ -1,5 +1,8 @@
 from tests.conftest import auth_headers, create_product, make_admin, register
 from app.models import (
+    BrandAccount,
+    BrandCampaign,
+    Collaboration,
     CreatorMetricSnapshot,
     CreatorPost,
     CreatorProfile,
@@ -591,3 +594,142 @@ def test_collaboration_completion_requires_final_approved_deliverable(client, db
     )
     assert creator_notice.status_code == 200
     assert any(item["type"] == "collaboration.completed" for item in creator_notice.json())
+
+
+def test_brand_account_update_and_public_brand_discovery(client, db):
+    seller = register(
+        client,
+        role="seller",
+        business_name="Public Brand Store",
+        seller_type="retailer",
+        city="Pune",
+    )
+    headers = auth_headers(seller["id"], "seller")
+    linked = client.post(
+        "/api/v1/brand/accounts/link-seller",
+        headers=headers,
+    )
+    assert linked.status_code == 200, linked.text
+    account_id = linked.json()["id"]
+
+    updated = client.patch(
+        f"/api/v1/brand/accounts/{account_id}",
+        headers=headers,
+        json={
+            "name": "Public Brand",
+            "business_type": "retailer",
+            "description": "A verified public Brand",
+            "website_url": "https://example.com/brand",
+            "city": "Pune",
+            "state": "Maharashtra",
+            "country": "India",
+            "phone": "9876543210",
+            "category": "retail_shop",
+            "secondary_categories": [],
+            "service_areas": ["Pune", "Mumbai"],
+            "logo_path": "",
+            "onboarding_completed": True,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["service_areas"] == ["Pune", "Mumbai"]
+
+    brand = db.query(BrandAccount).filter(BrandAccount.id == account_id).one()
+    brand.verification_status = "verified"
+    brand.status = "active"
+    db.commit()
+
+    discovery = client.get("/api/v1/public/brands")
+    assert discovery.status_code == 200, discovery.text
+    assert any(item["slug"] == brand.slug for item in discovery.json())
+
+    page = client.get(f"/api/v1/public/brands/{brand.slug}")
+    assert page.status_code == 200, page.text
+    assert page.json()["name"] == "Public Brand"
+    assert page.json()["service_areas"] == ["Pune", "Mumbai"]
+
+
+def test_creator_post_links_verified_brand_product_and_campaign(client, db):
+    seller = register(
+        client,
+        role="seller",
+        business_name="Canonical Reel Store",
+        seller_type="manufacturer",
+        city="Pune",
+    )
+    brand_headers = auth_headers(seller["id"], "seller")
+    linked = client.post(
+        "/api/v1/brand/accounts/link-seller",
+        headers=brand_headers,
+    )
+    assert linked.status_code == 200, linked.text
+    brand = db.query(BrandAccount).filter(BrandAccount.owner_user_id == seller["id"]).one()
+    brand.verification_status = "verified"
+    db.commit()
+
+    product = create_product(
+        client,
+        brand_headers,
+        name="Canonical Reel Product",
+        price_paise=45000,
+    )
+    creator = register(client, name="Canonical Reel Creator")
+    creator_headers = auth_headers(creator["id"], "customer")
+    profile = client.put(
+        "/api/v1/creator/profile",
+        headers=creator_headers,
+        json={
+            "display_name": "Canonical Reel Creator",
+            "bio": "Reviews products",
+            "category": "technology",
+            "secondary_categories": ["product-review"],
+            "location": "Pune",
+            "portfolio_url": "https://example.com/creator",
+            "platforms": [],
+        },
+    )
+    assert profile.status_code == 200, profile.text
+    creator_profile = db.query(CreatorProfile).filter(
+        CreatorProfile.user_id == creator["id"]
+    ).one()
+
+    campaign = BrandCampaign(
+        id="canonical-reel-campaign",
+        brand_account_id=brand.id,
+        seller_id=brand.seller_id,
+        product_id=product["id"],
+        title="Canonical Reel Campaign",
+        brief="Create an approved canonical Reel.",
+        status="active",
+        target_category="technology",
+    )
+    db.add(campaign)
+    db.flush()
+    db.add(Collaboration(
+        id="canonical-reel-collaboration",
+        campaign_id=campaign.id,
+        creator_id=creator_profile.id,
+        request_type="invitation",
+        status="active",
+    ))
+    db.commit()
+
+    submitted = client.post(
+        "/api/v1/creator/posts",
+        headers=creator_headers,
+        json={
+            "content_type": "reel",
+            "media_url": "https://example.com/canonical-reel.mp4",
+            "caption": "Canonical campaign reel",
+            "visibility": "public",
+            "brand_id": brand.id,
+            "product_id": product["id"],
+            "campaign_id": campaign.id,
+            "hashtags": ["MinuteWay", "Reelio"],
+        },
+    )
+    assert submitted.status_code == 201, submitted.text
+    assert submitted.json()["brand_id"] == brand.id
+    assert submitted.json()["product_id"] == product["id"]
+    assert submitted.json()["campaign_id"] == campaign.id
+    assert submitted.json()["hashtags"] == ["minuteway", "reelio"]

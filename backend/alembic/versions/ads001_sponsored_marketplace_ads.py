@@ -22,7 +22,7 @@ def upgrade() -> None:
         sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("max_ads", sa.Integer(), nullable=False, server_default="3"),
         sa.Column("organic_gap", sa.Integer(), nullable=False, server_default="8"),
-        sa.Column("allowed_formats", sa.JSON(), nullable=False, server_default="'[]'"),
+        sa.Column("allowed_formats", sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
     )
     op.bulk_insert(
         sa.table(
@@ -70,7 +70,7 @@ def upgrade() -> None:
         sa.Column("product_id", sa.String(length=36), sa.ForeignKey("products.id", ondelete="SET NULL")),
         sa.Column("title", sa.String(length=160), nullable=False),
         sa.Column("objective", sa.String(length=30), nullable=False, server_default="enquiries"),
-        sa.Column("placements", sa.JSON(), nullable=False, server_default="'[]'"),
+        sa.Column("placements", sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
         sa.Column("target_city", sa.String(length=100), nullable=False, server_default=""),
         sa.Column("target_category", sa.String(length=120), nullable=False, server_default=""),
         sa.Column("billing_model", sa.String(length=10), nullable=False, server_default="cpc"),

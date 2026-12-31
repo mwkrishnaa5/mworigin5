@@ -275,6 +275,8 @@ class BrandAccount(Base, TimestampMixin):
     country: Mapped[str] = mapped_column(String(100), nullable=False, default="India")
     phone: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     category: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    secondary_categories: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    service_areas: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     logo_path: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     city: Mapped[str] = mapped_column(String(100), nullable=False, default="")
@@ -294,6 +296,12 @@ class BrandAccount(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_brand_accounts_owner_status", "owner_user_id", "status"),
         Index("ix_brand_accounts_verification", "verification_status", "created_at"),
+        Index(
+            "ix_brand_accounts_public_discovery",
+            "status",
+            "verification_status",
+            "category",
+        ),
     )
 
 
@@ -343,6 +351,7 @@ class CreatorProfile(Base, TimestampMixin):
     username: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     bio: Mapped[str] = mapped_column(Text, nullable=False, default="")
     category: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    secondary_categories: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     location: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     state: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     country: Mapped[str] = mapped_column(String(100), nullable=False, default="India")
@@ -396,10 +405,50 @@ class CreatorPost(Base, TimestampMixin):
     reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    brand_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "brand_accounts.id",
+            ondelete="SET NULL",
+            name="fk_creator_posts_brand_id_brand_accounts",
+        ),
+        index=True,
+    )
+    seller_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "sellers.id",
+            ondelete="SET NULL",
+            name="fk_creator_posts_seller_id_sellers",
+        ),
+        index=True,
+    )
+    product_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "products.id",
+            ondelete="SET NULL",
+            name="fk_creator_posts_product_id_products",
+        ),
+        index=True,
+    )
+    campaign_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "brand_campaigns.id",
+            ondelete="SET NULL",
+            name="fk_creator_posts_campaign_id_brand_campaigns",
+        ),
+        index=True,
+    )
+    hashtags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
 
     __table_args__ = (
         Index("ix_creator_posts_status_created", "status", "created_at"),
         Index("ix_creator_posts_creator_created", "creator_id", "created_at"),
+        Index(
+            "ix_creator_posts_public_discovery",
+            "status",
+            "visibility",
+            "content_type",
+            "created_at",
+        ),
     )
 
 
@@ -563,6 +612,7 @@ class BrandCampaign(Base, TimestampMixin):
     placements: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     target_city: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     target_category: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    target_service_areas: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     target_interests: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     target_state: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     target_country: Mapped[str] = mapped_column(String(100), nullable=False, default="India")
@@ -570,6 +620,9 @@ class BrandCampaign(Base, TimestampMixin):
     target_age_groups: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     deliverables: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     creator_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    compensation_type: Mapped[str] = mapped_column(String(20), nullable=False, default="paid")
+    application_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    terms_and_conditions: Mapped[str] = mapped_column(Text, nullable=False, default="")
     budget_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     creator_budget_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     affiliate_budget_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -584,6 +637,14 @@ class BrandCampaign(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_brand_campaigns_status_dates", "status", "starts_at", "ends_at"),
         Index("ix_brand_campaigns_seller", "seller_id", "created_at"),
+        Index(
+            "ix_brand_campaigns_public_discovery",
+            "status",
+            "target_category",
+            "target_city",
+            "starts_at",
+            "ends_at",
+        ),
     )
 
 

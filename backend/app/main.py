@@ -7,9 +7,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from redis.exceptions import RedisError
-from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Scope
 
@@ -19,6 +16,7 @@ from app.core.csrf import CSRFMiddleware
 from app.core.db import Base, SessionLocal, engine
 from app.core.errors import AppError, app_error_handler
 from app.core.logging import RequestContextMiddleware, configure_logging
+from app.core.readiness import readiness_payload
 from app.services.seed import seed_reference_data
 
 logger = logging.getLogger(__name__)
@@ -39,6 +37,10 @@ class PublicUploads(StaticFiles):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     configure_logging()
+    if settings.environment.strip().lower() in {"prod", "production"}:
+        readiness = readiness_payload()
+        if readiness["status"] != "ready":
+            raise RuntimeError("Production readiness checks failed during startup")
     if settings.environment != "production":
         Base.metadata.create_all(bind=engine)
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
@@ -102,21 +104,10 @@ app.mount("/uploads", PublicUploads(directory=settings.upload_dir, check_dir=Fal
 
 @app.get("/ready", tags=["system"])
 def readiness():
-    try:
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-        if settings.redis_url:
-            import redis
-
-            redis.Redis.from_url(
-                settings.redis_url,
-                socket_connect_timeout=1,
-                socket_timeout=1,
-            ).ping()
-    except (SQLAlchemyError, RedisError) as exc:
-        logger.warning("Readiness dependency check failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=503, detail="A required dependency is unavailable") from exc
-    return {"status": "ready", "service": "minuteway-api"}
+    payload = readiness_payload()
+    if payload["status"] != "ready":
+        raise HTTPException(status_code=503, detail=payload)
+    return payload
 
 
 @app.get("/health", tags=["system"])

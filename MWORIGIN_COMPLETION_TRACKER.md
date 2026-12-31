@@ -12,6 +12,7 @@ Statuses describe repository evidence, not live production deployment.
 | PH1-01 | Done with external checks pending | Public data and verification files | Implemented/tested locally | Keep public response/proof protections; separately validate legacy S3, malformed image handling, browser paths and deployed storage access. |
 | PH2-01 | Done locally; deployment pending | Webhook SSRF and trusted proxy/rate limit | Implemented/tested locally | Configure real proxy CIDRs, shared Redis and outbound egress only after deployment topology is approved. |
 | PH3-01 | Done for SQLite; PostgreSQL pending | ORM/Alembic drift | Fresh SQLite single head `bizverify002`; schema check and rollback/re-upgrade pass | Run disposable PostgreSQL and supported prior-schema tests; preserve data and report exact output. |
+| PR2-01 | Done locally; PR remains open | PR #2 selective reconciliation | Useful Brand/Creator discovery, app hardening, queue/readiness, external replay and PostgreSQL CI changes were compared and reconciled; branch migration defects were not blindly merged. | Keep PR #2 open until review disposition is published; do not close solely for local reconciliation. |
 | SEC-01 | Done locally; production evidence review pending | Trust/payment evidence provenance | Implemented locally | Seller-confirmed payments now create `payment.seller_confirmed` with `seller_reported` evidence and pending status; supplier payments create `payment.supplier_reported` evidence; public trust records expose evidence source/labels. |
 | PRIV-01 | High | Privacy/proof lifecycle | Partial | Validate image contents, legacy private storage, PII access/export audit, retention/deletion and consent with legal/product decisions. |
 | AUTH-01 | High | Registration fixes | Merged in PR #1 (`3dedfd3`) | Registration changes are on `main`; refreshed backend migration/tests and frontend checks passed before merge. |
@@ -33,6 +34,9 @@ Statuses describe repository evidence, not live production deployment.
 **Post-merge local verification (after PR #1; queue reliability fix validated):**
 
 - Full backend suite passed, including queue unknown-task and restart-recovery regressions.
+- Full backend suite passed after selective PR #2 reconciliation.
+- Disposable PostgreSQL 16 upgrade, `alembic check`, downgrade to `bizverify002`, and re-upgrade to `reelio008` passed with no ORM drift.
+- Added public verified Brand discovery/pages, Brand profile editing, canonical Brand/Seller/Product/Campaign creator-post links, app lifecycle hardening, signed webhook metadata, external supplier replay ordering, and PostgreSQL CI migration coverage.
 - Frontend: 16 tests passed; TypeScript and production build passed. Vite reports an 836.51 kB minified JavaScript chunk over its 500 kB advisory.
 - Fresh SQLite migration to the single head `bizverify002`, `alembic check`, downgrade to `667daf571701`, and re-upgrade passed.
 - The previous CI migration failure was caused by independent `bizverify001` and `checkout001` heads. `merge002` now joins them; `bizverify002` fixes timestamp nullability drift.

@@ -259,6 +259,71 @@ def test_supplier_event_rejects_bad_signature_and_other_supplier(client):
     assert wrong_seller.status_code == 404
 
 
+def test_external_event_replay_cannot_regress_later_state(client):
+    _, headers, product, _ = make_seller_with_external_checkout(client)
+    api_key = make_api_key(client, headers)
+    referral = client.post(
+        f"/api/v1/public/products/{product['id']}/external-checkout",
+        json={"quantity": 1},
+        headers=csrf_headers(client),
+    )
+    assert referral.status_code == 200, referral.text
+    code = referral.json()["referral_code"]
+
+    delivered = {
+        "referral_id": code,
+        "supplier_order_id": "SUP-MONO",
+        "event": "order_delivered",
+        "event_id": "mono-delivered",
+        "occurred_at": "2026-12-10T13:00:00+05:30",
+        "payment_status": "paid",
+    }
+    first = signed_event(client, api_key, delivered)
+    assert first.status_code == 200, first.text
+
+    older = signed_event(
+        client,
+        api_key,
+        {
+            **delivered,
+            "event": "order_confirmed",
+            "event_id": "mono-confirmed",
+            "occurred_at": "2026-12-10T12:00:00+05:30",
+            "status": "confirmed",
+            "payment_status": "failed",
+        },
+    )
+    assert older.status_code == 422
+
+    terminal = signed_event(
+        client,
+        api_key,
+        {
+            "referral_id": code,
+            "supplier_order_id": "SUP-MONO",
+            "event": "order_cancelled",
+            "event_id": "mono-cancelled",
+            "occurred_at": "2026-12-10T14:00:00+05:30",
+            "payment_status": "refunded",
+        },
+    )
+    assert terminal.status_code == 200
+
+    terminal_regression = signed_event(
+        client,
+        api_key,
+        {
+            "referral_id": code,
+            "supplier_order_id": "SUP-MONO",
+            "event": "order_shipped",
+            "event_id": "mono-regression",
+            "occurred_at": "2026-12-10T14:30:00+05:30",
+            "payment_status": "paid",
+        },
+    )
+    assert terminal_regression.status_code == 422
+
+
 def test_seller_without_website_is_enquiry_only(client):
     user = register(client, role="seller", business_name="No Website Shop", city="Pune")
     headers = auth_headers(user["id"], "seller")

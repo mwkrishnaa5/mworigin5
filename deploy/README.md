@@ -30,3 +30,22 @@ Seed demo data only if this is a demo server:
 ```bash
 docker compose -f docker-compose.prod.yml exec -T backend python -m scripts.seed_demo
 ```
+
+## Disposable backup and restore rehearsal
+
+The repository includes scripts for PostgreSQL and media archive creation:
+
+```bash
+sudo ./scripts/backup_postgres.sh /var/backups/minuteway
+```
+
+The script prints the database dump and media archive paths. Restore only in an approved
+disposable environment:
+
+```bash
+sudo ./scripts/restore_postgres.sh /var/backups/minuteway/mworigin-<timestamp>.dump
+```
+
+This script is an operational helper, not production authorization or a restore drill.
+Verify application smoke tests and media inventory after restore before changing DNS or
+traffic. The scripts do not contact a provider, alter DNS, or deploy a live database.

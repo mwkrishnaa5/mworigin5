@@ -20,7 +20,7 @@ This is the consolidated starting index, not a claim that every row is a product
 | P1-04 | ORM/migration drift blocked safe release comparison. | Current worktree has a single `bizverify002` head; fresh SQLite `alembic check` and rollback/re-upgrade pass. PostgreSQL and supported historical snapshots remain unverified. | [Database audit](docs/DATABASE_INTEGRITY_AUDIT.md), `backend/alembic/versions/bizverify002_verification_timestamps_not_null.py`. |
 | P1-05 | Queue delivery is at-least-once; worker crashes can cause retries/duplicates, and operational queue alerts are not proven. | Processing-list recovery, bounded retries, dead-letter handling (including unknown tasks) and regression tests exist locally. Validate idempotency and crash/outage behavior with real Redis; define lag/dead-letter alerting. | `backend/app/workers/runner.py`, `backend/app/services/queue.py`, `backend/tests/test_queue.py`. |
 | P1-06 | Liveness alone does not establish dependency readiness. | `/health` remains liveness; `/ready` checks the database and configured Redis. Verify production dependency-failure behavior and deployment health checks. | `backend/app/main.py`, `backend/tests/test_health.py`, `deploy/docker-compose.prod.yml`. |
-| P1-07 | Production deployment and recovery policy are not verified. | The production Compose template includes PostgreSQL, Redis, API, worker and health checks; production settings validate required assumptions. Backups, restore, alerts, rollback and live deployment remain unverified. | `deploy/docker-compose.prod.yml`, `backend/app/core/config.py`, [release plan](docs/PRODUCTION_RELEASE_PLAN.md). |
+| P1-07 | Production deployment and recovery policy are not verified. | The production Compose template includes PostgreSQL, Redis, API, worker and health checks; production settings validate required assumptions. PostgreSQL 16 and Reelio migration upgrade/check/downgrade/re-upgrade pass on a disposable database. Backup/restore scripts exist; live restore, alerts, rollback and deployment remain unverified. | `deploy/docker-compose.prod.yml`, `backend/app/core/config.py`, `scripts/backup_postgres.sh`, `scripts/restore_postgres.sh`, [release plan](docs/PRODUCTION_RELEASE_PLAN.md). |
 | P1-08 | PostgreSQL schema compatibility is unknown. | No safe disposable PostgreSQL was available; test before production migration. | Alembic chain, current SQLite source head `bizverify002`. |
 
 ## P2 — Privacy, access review and product completeness
@@ -44,7 +44,7 @@ This is the consolidated starting index, not a claim that every row is a product
 ## Separate unmerged work
 
 - Registration PR #1 was merged as `3dedfd3`.
-- PR #2 (`integration/minuteway-unified`) remains open, conflicting, and without reported checks; review its large integration delta selectively before considering any changes.
+- PR #2 (`integration/minuteway-unified`) remains open, conflicting, and without reported checks. Its useful changes were selectively reconciled where compatible; migration defects and divergent old code were not merged wholesale. Keep the PR open until its final disposition is approved.
 - `origin/issue-4-app-ecosystem-phase-0-1`: commits `daf0095` and `4ed9dbb`. Review sandbox isolation, migration, rate limits and CI before integrating.
 - `origin/agents/minuteway-brand-creator-platform-complete-functi` and `origin/branding/mworigin-ebay-inspired` have no commits unique to the current `main` baseline.
 

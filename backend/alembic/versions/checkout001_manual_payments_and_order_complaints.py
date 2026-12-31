@@ -48,7 +48,7 @@ def upgrade() -> None:
         sa.Column("description", sa.Text(), nullable=False),
         sa.Column("status", sa.String(length=20), nullable=False, server_default="open"),
         sa.Column("resolution_note", sa.Text(), nullable=False, server_default=""),
-        sa.Column("evidence_keys", sa.JSON(), nullable=False, server_default="[]"),
+        sa.Column("evidence_keys", sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["order_id"], ["orders.id"], ondelete="CASCADE"),

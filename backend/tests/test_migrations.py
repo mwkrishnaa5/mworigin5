@@ -4,9 +4,10 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 
-def test_migration_graph_has_one_head() -> None:
+def test_migration_graph_has_one_reelio_head() -> None:
     backend_dir = Path(__file__).resolve().parents[1]
     config = Config(str(backend_dir / "alembic.ini"))
     config.set_main_option("script_location", str(backend_dir / "alembic"))
 
-    assert len(ScriptDirectory.from_config(config).get_heads()) == 1
+    heads = ScriptDirectory.from_config(config).get_heads()
+    assert heads == ["reelio008"]

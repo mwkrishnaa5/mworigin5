@@ -13,6 +13,20 @@ jobs:
   backend:
     name: Backend tests and migrations
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: minuteway
+          POSTGRES_USER: minuteway
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U minuteway -d minuteway"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,7 +47,16 @@ jobs:
         run: |
           alembic upgrade head
           alembic check
-          alembic downgrade 667daf571701
+          alembic downgrade bizverify002
+          alembic upgrade head
+      - name: Verify PostgreSQL 16 migration upgrade and rollback
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://minuteway:ci-only-not-a-secret@127.0.0.1:5432/minuteway
+        run: |
+          alembic upgrade head
+          alembic check
+          alembic downgrade bizverify002
           alembic upgrade head
 
   frontend:
