@@ -337,6 +337,7 @@ export function SellerLayout() {
         { to: '/seller/leads', label: 'Customers & Leads', icon: 'user', section: 'CRM' },
         { to: '/brand', label: 'Brand Studio', icon: 'badge', section: 'Growth' },
         { to: '/seller/products', label: 'Products & Catalogue', icon: 'box', section: 'Commerce' },
+        { to: '/seller/qr-shop', label: 'Smart QR Shop', icon: 'scan', section: 'Commerce' },
         { to: '/seller/orders', label: 'Orders', icon: 'cart', section: 'Commerce' },
         { to: '/seller/shipping', label: 'Shipping & Fulfilment', icon: 'globe', section: 'Commerce' },
         { to: '/seller/marketing', label: 'Marketing & Campaigns', icon: 'badge', section: 'Growth' },
