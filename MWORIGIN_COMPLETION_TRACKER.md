@@ -29,7 +29,7 @@ Statuses describe repository evidence, not live production deployment.
 | PRIV-02 | Blocked | Unified analytics/AdSense | Legal/product/external approval required | Do not add visitor tracking or enable AdSense until purpose, consent, retention/deletion, publisher and policy requirements are approved. |
 | UX-01 | Medium | Bundle/accessibility | Partial | Investigate the latest 836.51 kB minified JS chunk using measured code splitting; test responsive, keyboard and accessibility paths. |
 
-| CS-01 | High | Connected Shop Commerce | Implemented on feature branch; CI pending | Shop QR SVG, seller enquiry checkout handoff, seller UPI payment-link action, customer UTR submission, seller reconciliation, invoice gating and WhatsApp invoice/tracking share are coded. Known gaps: custom quotation snapshot pricing, server-synced cart, automatic gateway webhook, WhatsApp Cloud API, carrier webhooks and rack/product QR. See `docs/CONNECTED_SHOP_COMMERCE_IMPLEMENTATION.md`. |
+| CS-01 | High | Connected Shop Commerce | Feature branch CI passed; production rollout pending | Shop QR SVG, seller enquiry checkout handoff, seller UPI payment-link action, customer UTR submission, seller reconciliation, invoice gating and WhatsApp invoice/tracking share are coded. CI #34: 144 backend tests passed; frontend tests/type-check/build passed; SQLite and PostgreSQL 16 migration checks passed. Known gaps: custom quotation snapshot pricing, server-synced cart, automatic gateway webhook, WhatsApp Cloud API, carrier webhooks and rack/product QR. See `docs/CONNECTED_SHOP_COMMERCE_IMPLEMENTATION.md`. |
 
 ## Latest local verification
 
