@@ -423,10 +423,10 @@ export default function SiteOrderTracking() {
           </div>
           <div className="card">
             <h3 style={{ fontSize: '1rem' }}>Invoice and support</h3>
-            {order.payment_status === 'paid' || (order.payment_method === 'cod' && order.status === 'delivered') ? (
+            {order.payment_status === 'paid' ? (
               <a className="btn btn-ghost btn-block" href={`/api/v1/public/orders/${order.public_token}/invoice`} target="_blank" rel="noreferrer">View paid invoice</a>
             ) : (
-              <p className="small muted">Your invoice becomes available here after the seller confirms payment (or confirms COD delivery).</p>
+              <p className="small muted">Your invoice becomes available here after the seller confirms receipt of payment.</p>
             )}
             <a className="link small" style={{ display: 'block', marginTop: 8 }} href="/contact">Need help? Contact Mworigin support →</a>
             <p className="small muted" style={{ marginTop: 8 }}>Your order tracking stays available on this page. UPI payments are reconciled by the seller; submitting a transaction reference is not itself payment verification.</p>
