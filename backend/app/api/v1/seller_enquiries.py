@@ -1,4 +1,5 @@
 import math
+import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -9,12 +10,13 @@ from app.core.db import get_db
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ValidationError
 from app.core.utils import paginate, utcnow
-from app.models import Enquiry, EnquiryItem, EnquiryMessage, Quotation, QuotationItem, Seller, User
+from app.models import Enquiry, EnquiryHandoff, EnquiryItem, EnquiryMessage, Quotation, QuotationItem, Seller, SellerWebsite, User
 from app.schemas.models import (
     EnquiryDetailOut,
     EnquiryOut,
     EnquiryStatusIn,
     EnquiryMessageOut,
+    HandoffOut,
     MessageIn,
     Page,
     QuoteCreateIn,
@@ -326,3 +328,62 @@ def customer_whatsapp(enquiry_id: str, seller: CurrentSeller, db: Session = Depe
     )
     db.commit()
     return {"url": build_whatsapp_link(enquiry.contact_phone, text)}
+
+
+@router.post("/enquiries/{enquiry_id}/checkout-link", response_model=HandoffOut)
+def create_seller_checkout_link(
+    enquiry_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    """Create a short-lived seller-initiated checkout handoff for an existing enquiry."""
+    enquiry = _owned_enquiry(db, seller, enquiry_id)
+    if enquiry.status in ("cancelled", "closed", "spam", "converted_externally"):
+        raise ValidationError("This enquiry is closed and cannot be converted to checkout")
+
+    website = (
+        db.query(SellerWebsite)
+        .filter(SellerWebsite.seller_id == seller.id, SellerWebsite.status == "published")
+        .first()
+    )
+    if not website:
+        raise ValidationError("Publish your MWOrigin website before sending a checkout link")
+    if website.mode == "minuteway" and not website.accept_orders:
+        raise ValidationError("Enable website orders before sending a checkout link")
+
+    token = secrets.token_urlsafe(24)
+    expires_at = utcnow() + timedelta(hours=24)
+    db.add(
+        EnquiryHandoff(
+            token=token,
+            enquiry_id=enquiry.id,
+            seller_id=seller.id,
+            expires_at=expires_at,
+        )
+    )
+    if website.mode == "external" and website.external_url:
+        separator = "&" if "?" in website.external_url else "?"
+        url = f"{website.external_url}{separator}mw_handoff={token}&mw_source=mworigin"
+    else:
+        url = f"/site/{website.slug}/checkout?handoff={token}"
+
+    record_event(
+        db,
+        enquiry,
+        "checkout_link_created",
+        actor=user,
+        actor_role="seller",
+        note="Seller created a one-time checkout handoff link.",
+        meta={"website_id": website.id, "expires_at": expires_at.isoformat()},
+    )
+    audit.record(
+        db,
+        user,
+        "enquiry.checkout_link_created",
+        "enquiry",
+        enquiry.id,
+        {"website_id": website.id},
+    )
+    db.commit()
+    return HandoffOut(token=token, url=url, expires_at=expires_at)
