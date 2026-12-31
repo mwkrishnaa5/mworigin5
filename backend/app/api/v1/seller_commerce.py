@@ -136,7 +136,16 @@ def create_order_payment_link(
         raise ValidationError("Publish your website and configure your UPI ID before sending a payment link")
     if order.total_paise <= 0:
         raise ValidationError("A payment link requires an order total greater than zero")
+    if order.payment_method == "upi" and order.payment_status == "verification_pending":
+        return {
+            "url": f"/site/{website.slug}/order/{order.public_token}",
+            "order_number": order.number,
+            "total_paise": order.total_paise,
+            "payment_method": "upi",
+        }
 
+    order.payment_reference = ""
+    order.payment_reference_submitted_at = None
     order.payment_method = "upi"
     order.payment_status = "pending"
     if not order.website_id:
