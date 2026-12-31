@@ -564,6 +564,11 @@ def test_customer_delivery_confirmation_does_not_mark_cod_paid(client, db):
     assert delivered.json()["order"]["status"] == "delivered"
     assert delivered.json()["order"]["payment_status"] == "cod_pending"
 
+    invoice_before_cash_reconciliation = client.get(
+        f"/api/v1/public/orders/{order['public_token']}/invoice"
+    )
+    assert invoice_before_cash_reconciliation.status_code == 422
+
     payment = client.post(
         f"/api/v1/seller/orders/{order['id']}/payment-confirm",
         headers=seller_headers,
@@ -571,6 +576,9 @@ def test_customer_delivery_confirmation_does_not_mark_cod_paid(client, db):
     assert payment.status_code == 200, payment.text
     assert payment.json()["payment_status"] == "paid"
     assert payment.json()["events"][-1]["event_type"] == "payment.confirmed"
+
+    paid_invoice = client.get(f"/api/v1/public/orders/{order['public_token']}/invoice")
+    assert paid_invoice.status_code == 200
 
     from app.models import TrustRecord
 
