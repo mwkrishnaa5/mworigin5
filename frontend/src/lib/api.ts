@@ -1,4 +1,5 @@
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api/v1'
+export const API_BASE_URL = BASE
 let csrfToken: string | null = null
 
 export class ApiError extends Error {
