@@ -13,7 +13,7 @@ This change extends the existing seller website, enquiry, order, UPI and trackin
 5. Customer opens the storefront checkout, reviews the current catalogue prices and delivery details, and creates an order.
 6. Seller can generate a UPI payment link from the order. The link opens the existing public order page, which presents a UPI intent that can be opened by PhonePe or another installed UPI app.
 7. Customer submits the UPI transaction reference on the order page. Seller checks their own UPI/bank account and confirms the payment in Seller Orders.
-8. The public invoice endpoint is available after seller payment confirmation, or after COD delivery confirmation. The seller can open a pre-filled WhatsApp message containing the order tracking page, where the invoice and live order status are available.
+8. The public invoice endpoint is available only after the seller marks payment received (including COD after delivery and seller reconciliation). The seller can open a pre-filled WhatsApp message containing the order tracking page, where the invoice and live order status are available.
 9. Seller continues to update packing, courier, tracking number and tracking URL through the existing order workflow.
 
 ## Files changed
