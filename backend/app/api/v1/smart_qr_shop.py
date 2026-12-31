@@ -446,4 +446,4 @@ def resolve_product_qr(token: str, db: Session = Depends(get_db)):
         source="product",
     ))
     db.commit()
-    return {"product": _public_product(product, variant)}
+    return {"product": _public_product(db, product, variant)}
