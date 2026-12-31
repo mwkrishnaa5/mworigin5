@@ -185,7 +185,7 @@ def test_enquiry_handoff_prefills_checkout_and_links_order(client):
     assert history.json()["items"][0]["internal_notes"] == ""
 
 
-def test_package_photos_and_invoice_are_visible_to_customer(client):
+def test_package_photos_are_public_and_invoice_waits_for_payment(client):
     _, seller_headers, product = setup_shop(client, slug="shop-photos", stock=6)
 
     placed = client.post(
