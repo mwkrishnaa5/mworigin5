@@ -253,7 +253,8 @@ export default function SellerWebsitePage() {
               <button type="button" className="btn btn-primary btn-sm" onClick={() => void api.download("/seller/website/qr.svg", `${website.slug}-shop-qr.svg`)}>Download printable QR</button>
             </div>
             <img
-              src={`${API_BASE_URL}/seller/website/qr.svg`}\n              crossOrigin="use-credentials"
+              src={`${API_BASE_URL}/seller/website/qr.svg`}
+              crossOrigin="use-credentials"
               alt={`QR code for ${website.name}`}
               width={190}
               height={190}
