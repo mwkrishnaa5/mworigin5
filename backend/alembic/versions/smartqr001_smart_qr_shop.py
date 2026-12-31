@@ -1,7 +1,7 @@
 """Smart QR Shop racks, product QR identities and scan events.
 
 Revision ID: smartqr001
-Revises: 667daf571701, channel001
+Revises: reelio008
 """
 from typing import Sequence, Union
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 revision: str = "smartqr001"
-down_revision: Union[str, None] = ("667daf571701", "channel001")
+down_revision: Union[str, None] = "reelio008"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
