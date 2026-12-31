@@ -40,7 +40,14 @@ This change extends the existing seller website, enquiry, order, UPI and trackin
 
 ## Verification status
 
-Automated tests were added/updated, but they have **not yet been executed in this environment**. The feature branch must pass backend tests, frontend TypeScript/tests/build, migration validation and production configuration checks before merge/deployment. Do not deploy this branch as production-ready until those checks pass.
+GitHub Actions CI run **#34** on head `525ac41f98721db19b15680bc67fdc3c33a6fe7d` passed:
+
+- Backend: **144 passed**, one Starlette/httpx deprecation warning.
+- SQLite migration upgrade, `alembic check`, downgrade to `bizverify002`, and re-upgrade: passed.
+- PostgreSQL 16 migration upgrade, `alembic check`, downgrade to `bizverify002`, and re-upgrade: passed.
+- Frontend tests, TypeScript type-check and production build: passed.
+
+CI validates code and migration compatibility, not live provider credentials, production Render environment variables, real PhonePe settlement, WhatsApp Cloud API or carrier webhooks. Do not claim those external integrations are live until configured and tested in staging.
 
 ## Required follow-up for full production automation
 
