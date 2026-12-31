@@ -136,3 +136,30 @@ def test_product_qr_can_be_revoked(client):
     )
     assert revoked.status_code == 204
     assert client.get(f"/api/v1/public/qr/products/{token}").status_code == 404
+
+def test_public_product_qr_exposes_only_published_seller_checkout(client):
+    seller_headers, product = seller_with_product(client, "QR Checkout Shop")
+    website = client.post(
+        "/api/v1/seller/website",
+        json={"name": "QR Checkout Shop", "slug": "qr-checkout-shop", "mode": "minuteway", "accept_orders": True},
+        headers=seller_headers,
+    )
+    assert website.status_code == 201, website.text
+    published = client.post("/api/v1/seller/website/publish", headers=seller_headers)
+    assert published.status_code == 200, published.text
+
+    created = client.post(
+        f"/api/v1/seller/qr-shop/products/{product['id']}/qr",
+        json={},
+        headers=seller_headers,
+    )
+    assert created.status_code == 201, created.text
+    token = created.json()["qr_path"].rsplit("/", 1)[-1]
+    public = client.get(f"/api/v1/public/qr/products/{token}")
+    assert public.status_code == 200, public.text
+    assert public.json()["website"] == {
+        "slug": "qr-checkout-shop",
+        "mode": "minuteway",
+        "accept_orders": True,
+        "checkout_enabled": True,
+    }
