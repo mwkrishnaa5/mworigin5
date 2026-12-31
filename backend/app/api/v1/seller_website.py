@@ -76,7 +76,7 @@ def seller_shop_qr(
         )
     target = f"{request_origin}/site/{website.slug}?source=shop_qr"
     qr = segno.make(target, error="M")
-    output = io.StringIO()
+    output = io.BytesIO()
     qr.save(output, kind="svg", scale=8, border=4, dark="#102a43", light="#ffffff")
     return Response(
         content=output.getvalue(),
