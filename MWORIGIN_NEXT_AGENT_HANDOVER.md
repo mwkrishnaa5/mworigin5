@@ -1,10 +1,12 @@
 # MWOrigin — Next Agent Handover
 
-**Prepared:** 2026-12-26
-**Repository:** `mwkrishnaa1/mworigin1`
+**Prepared:** 2026-12-31
+**Repository:** `mwkrishnaa5/mworigin5`
 **Working branch:** `main`
-**Pre-handover base:** `667ff03585eb0f9a72daad921de9a56d6cbb68eb`
+**Source revision at audit start:** `30cf545312543eca53d3ef4bb0c45765efecd14d`
 **Current source of truth:** this handover plus [MWORIGIN_COMPLETION_TRACKER.md](MWORIGIN_COMPLETION_TRACKER.md), [MWORIGIN_COMPLETE_DEFECT_INVENTORY.md](MWORIGIN_COMPLETE_DEFECT_INVENTORY.md), and the linked audit reports. This replaces the older snapshot in [PROJECT_HANDOVER.md](PROJECT_HANDOVER.md), which should be treated as historical where it conflicts.
+
+> **2026-12-31 working-tree update (not yet committed):** The source migration graph now has one head, `bizverify002`, after merging `bizverify001` and `checkout001` and enforcing the ORM's non-null verification timestamp contract. Fresh SQLite upgrade, `alembic check`, rollback to `667daf571701`, and re-upgrade pass. SEC-01 payment provenance is implemented locally and regression-tested; production/provider verification remains pending. PR #1 is open for registration fixes; PR #2 conflicts with current `main` and has no CI checks. The 2026-12-26 sections below remain historical where they disagree with this update.
 
 This is a code and documentation handover, not a production release approval. The user explicitly authorized committing and pushing the preserved work to the existing `origin/main`. No production database, deployment, DNS, credentials, external providers, or live webhook destinations were used.
 
@@ -22,7 +24,7 @@ MWOrigin is a B2B/B2C product, seller and supplier discovery platform. Buyers di
 - `backend/app/api/v1/`: versioned route handlers.
 - `backend/app/models/` and `backend/app/schemas/`: canonical ORM entities and API contracts.
 - `backend/app/services/`: commerce, trust, advertising, integrations, storage and task logic.
-- `backend/alembic/`: migration graph. Current source head is `crm003`.
+- `backend/alembic/`: migration graph. Current working-tree source head is `bizverify002`; PostgreSQL remains unverified.
 - `backend/tests/` and `frontend/src/**/*.test.*`: automated tests.
 - `docs/`: current-state, security, database, CRM, advertising and release-planning evidence. See Section G for the non-duplicated audit sources.
 
@@ -109,7 +111,7 @@ Canonical `User`, `Seller`, `Product`, `Enquiry`, `Quotation` and `Order` record
 | AdSense | **BLOCKED BY EXTERNAL ACCESS** | Disabled configuration hook; publisher approval, consent platform, slots, `ads.txt` and policy sign-off unavailable. |
 | Admin verification/trust/moderation | **PARTIALLY IMPLEMENTED** | Local routes and tests exist; evidence provenance, broad sensitive-read logging, privacy retention and deployment checks remain. |
 | Developer/App Marketplace | **PARTIALLY IMPLEMENTED** | Base marketplace exists; unmerged remote developer test-store work needs review; vendor integrations are not verified. |
-| Schema/migrations | **COMPLETE AND VERIFIED** on fresh SQLite | Single head `crm003`; fresh upgrade/check/round-trip pass. PostgreSQL and real-data snapshot remain unverified. |
+| Schema/migrations | **COMPLETE AND VERIFIED** on fresh SQLite | Single head `bizverify002`; fresh upgrade/check/rollback/re-upgrade pass. PostgreSQL and real-data snapshot remain unverified. |
 | Webhook/limiter hardening | **IMPLEMENTED BUT NOT VERIFIED** for deployment | Code/test paths pass locally; actual egress, proxy chain, Redis and network environment are not configured/verified. |
 | Production reliability/operations | **PARTIALLY IMPLEMENTED** | Production Compose template and worker runner exist; Redis/worker wiring, durable ack/retry/dead-letter, readiness, backup/restore rehearsal and alerts remain. |
 | Unified analytics and recommendations | **NOT IMPLEMENTED** as a complete system | Existing site/ad/CRM/order/audit records are separate; no general consent-aware event warehouse or recommendation engine. |
@@ -120,13 +122,13 @@ Priority order is release risk, not feature excitement. The tracker has task IDs
 
 ### 1. Critical security and integrity
 
-**SEC-01 — Correct trust/payment evidence provenance**
+**SEC-01 — Correct trust/payment evidence provenance — IMPLEMENTED LOCALLY**
 
-- **Status/root cause:** unresolved. Seller-entered/manual order updates and supplier callbacks can be confused with independently verified payment/order evidence in trust summaries or event labels.
+- **Status/root cause:** seller-entered and supplier-reported payment evidence are now distinguished in the local code and trust payload. Neither is independent payment-provider verification.
 - **Start:** inspect `backend/app/api/v1/seller_commerce.py`, `backend/app/services/trust_engine.py`, `backend/app/api/v1/seller_trust.py`, public order schemas/tracking and ad conversion reporting.
-- **Next action:** trace the seller “paid” and delivery transitions into order/trust records; preserve historical append-only records; distinguish manual seller-reported, supplier-reported, buyer handover verified and payment-provider verified states.
+- **Next action:** review broader fulfilment provenance and trust summaries; keep buyer handover verification, carrier confirmation and payment-provider verification distinct. Do not rewrite historical ledger records.
 - **Dependencies:** product decision on evidence vocabulary; no provider credential is needed for the local semantic fix.
-- **Acceptance/tests:** manual “paid” cannot emit provider-verified `payment.captured`; public/admin summaries label the source; supplier callbacks remain clearly supplier-reported; historical ledger is not silently rewritten; add focused API/service regression tests.
+- **Acceptance/tests:** seller/manual confirmation cannot emit provider-verified `payment.captured`; public trust records label evidence sources; supplier callbacks remain supplier-reported; focused backend regression tests pass. Broader fulfilment and production acceptance remain pending.
 
 ### 2. High-priority security and privacy
 
@@ -150,11 +152,11 @@ Priority order is release risk, not feature excitement. The tracker has task IDs
 
 **DB-01 — Validate supported PostgreSQL and historical upgrade paths**
 
-- **Status/root cause:** SQLite `crm003` head is clean; there was no safe disposable PostgreSQL DB or representative old snapshot.
+- **Status/root cause:** SQLite `bizverify002` is a single clean head after merging the business-verification and checkout branches and tightening verification timestamp nullability; there was no safe disposable PostgreSQL DB or representative old snapshot.
 - **Start:** `backend/alembic/versions/`, `backend/alembic.ini`, `docs/DATABASE_INTEGRITY_AUDIT.md`.
 - **Next action:** provision an isolated disposable PostgreSQL database (no production credentials/data), apply `alembic upgrade head`, run `alembic check`, and exercise the CRM/ads/enquiry writes. Verify a supported prior revision snapshot if available.
 - **Dependencies:** isolated Postgres service/version matching deployment; not production credentials.
-- **Acceptance/tests:** single head `crm003`; clean schema comparison; foreign keys/indexes/data survive upgrade; safe downgrade/re-upgrade where defined; record exact version and output.
+- **Acceptance/tests:** single head `bizverify002`; clean schema comparison; foreign keys/indexes/data survive upgrade; safe downgrade/re-upgrade where defined; record exact version and output.
 
 ### 4. Authentication and user-role separation
 

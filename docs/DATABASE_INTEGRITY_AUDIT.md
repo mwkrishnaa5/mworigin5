@@ -1,5 +1,13 @@
 # MWOrigin Database Integrity Audit
 
+> **2026-12-31 update:** The source tree had two independent heads, `bizverify001` and
+> `checkout001`, which caused CI's `alembic upgrade head` to fail. New forward revisions
+> `merge002` and `bizverify002` merge those branches and enforce the ORM's non-null
+> `verification_requests.created_at`/`updated_at` contract. A fresh SQLite upgrade to
+> `bizverify002`, `alembic check`, downgrade to `667daf571701`, and re-upgrade pass. PostgreSQL
+> and historical deployed databases remain unverified. The 2026-12-26 audit below is preserved as
+> historical evidence.
+
 > **2026-12-26 update:** The historical findings below describe the pre-reconciliation `crm002`
 > snapshot and are superseded for the current source tree by the update here and
 > [MWORIGIN_NEXT_AGENT_HANDOVER.md](../MWORIGIN_NEXT_AGENT_HANDOVER.md). The current migration head

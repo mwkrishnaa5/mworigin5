@@ -1,10 +1,11 @@
 # MWOrigin Production Release Plan
 
-> **Handover update (2026-12-26):** The user explicitly authorized a reviewed preservation commit
-> and push to the existing `origin/main`; this is not production deployment authorization. Phases
-> 1 and 2 have code-level implementations and local test evidence. Phase 3 migration drift is
-> reconciled on fresh SQLite at `crm003` and its downgrade/re-upgrade was tested. Phase 2 deployment
-> topology/egress, Phase 3 PostgreSQL/evidence provenance, and Phase 4 operations remain open.
+> **Handover update (2026-12-31):** Phases 1 and 2 have code-level implementations and local test
+> evidence. The migration graph now has one source head, `bizverify002`; fresh SQLite upgrade,
+> `alembic check`, rollback to the branch parent and re-upgrade pass. Payment provenance changes
+> are implemented and regression-tested locally. PostgreSQL, production evidence, deployment
+> topology/egress, and Phase 4 operations remain open. Commit/push authorization is not production
+> deployment authorization.
 > Consult the [next-agent handover](../MWORIGIN_NEXT_AGENT_HANDOVER.md) and
 > [completion tracker](../MWORIGIN_COMPLETION_TRACKER.md).
 
@@ -59,7 +60,9 @@
 - Keep trust ledger append-only. Distinguish manual seller action, supplier-reported callback, handover-code verification and independent provider verification.
 - Update trust pages, order tracking, Admin CRM, campaign reports and conversion metrics to retain the evidence source.
 
-**Working-tree update:** ORM omissions and the status-width declaration were reconciled to the existing migrated schema. New `crm003` removes only six redundant non-unique indexes already backed by preserved unique constraints. Fresh disposable SQLite `upgrade head`, `alembic check`, `downgrade crm002`, re-upgrade and canonical enquiry preservation pass. PostgreSQL and representative historical data remain unverified. Evidence provenance changes are still pending; seller/manual payment must not be reported as independent provider verification.
+**2026-12-26 snapshot:** ORM omissions and the status-width declaration were reconciled to the existing migrated schema. New `crm003` removes only six redundant non-unique indexes already backed by preserved unique constraints. Fresh disposable SQLite `upgrade head`, `alembic check`, `downgrade crm002`, re-upgrade and canonical enquiry preservation passed. PostgreSQL and representative historical data remained unverified. Evidence provenance changes were pending at that snapshot.
+
+**2026-12-31 working-tree update:** `merge002` joins the `bizverify001` and `checkout001` heads; `bizverify002` aligns `verification_requests.created_at` and `updated_at` nullability with the ORM. Fresh SQLite `upgrade head`, `alembic check`, downgrade to `667daf571701`, and re-upgrade pass. Seller- and supplier-reported payment provenance is implemented and locally regression-tested; it is not independent provider verification. PostgreSQL and historical deployed databases remain unverified.
 
 **Acceptance:** fresh and supported prior-schema upgrade tests pass on both databases; no unexplained drift; the migration downgrade/re-upgrade is tested where safe; seller-entered “paid” does not become provider-verified `payment.captured`; public/reporting UI labels provenance.
 
