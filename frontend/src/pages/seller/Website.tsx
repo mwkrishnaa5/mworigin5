@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ErrorNote, PageLoader } from '../../components/ui'
-import { api } from '../../lib/api'
+import { api, API_BASE_URL } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { formatINR } from '../../lib/format'
 import type { AppListing, SellerSiteSafety, SellerWebsite, SellerWebsiteAnalytics } from '../../lib/types'
@@ -250,10 +250,10 @@ export default function SellerWebsitePage() {
             <div>
               <h2 style={{ marginBottom: 4 }}>Shop QR sticker</h2>
               <p className="small muted">Print this QR and place it at your entrance or counter. Customers can scan it to open your live catalogue.</p>
-              <a className="btn btn-primary btn-sm" href="/api/v1/seller/website/qr.svg" download={`${website.slug}-shop-qr.svg`}>Download printable QR</a>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void api.download("/seller/website/qr.svg", `${website.slug}-shop-qr.svg`)}>Download printable QR</button>
             </div>
             <img
-              src="/api/v1/seller/website/qr.svg"
+              src={`${API_BASE_URL}/seller/website/qr.svg`}\n              crossOrigin="use-credentials"
               alt={`QR code for ${website.name}`}
               width={190}
               height={190}
