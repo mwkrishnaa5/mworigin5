@@ -381,6 +381,24 @@ def revoke_product_qr(
     return None
 
 
+def _public_checkout_website(db: Session, seller_id: str) -> dict | None:
+    from app.models import SellerWebsite
+
+    website = (
+        db.query(SellerWebsite)
+        .filter(SellerWebsite.seller_id == seller_id, SellerWebsite.status == "published")
+        .first()
+    )
+    if not website:
+        return None
+    return {
+        "slug": website.slug,
+        "mode": website.mode,
+        "accept_orders": bool(website.accept_orders),
+        "checkout_enabled": website.mode == "minuteway" and bool(website.accept_orders),
+    }
+
+
 @public_router.get("/racks/{token}")
 def resolve_rack_qr(token: str, db: Session = Depends(get_db)):
     if len(token) < 32 or len(token) > 128:
@@ -408,7 +426,11 @@ def resolve_rack_qr(token: str, db: Session = Depends(get_db)):
     )
     db.commit()
     products = [_public_product(db, product, variant) for _item, product, variant in items]
-    return {"rack": {"name": rack.name, "description": rack.description}, "products": products}
+    return {
+        "rack": {"name": rack.name, "description": rack.description},
+        "website": _public_checkout_website(db, rack.seller_id),
+        "products": products,
+    }
 
 
 @public_router.get("/products/{token}")
@@ -446,4 +468,7 @@ def resolve_product_qr(token: str, db: Session = Depends(get_db)):
         source="product",
     ))
     db.commit()
-    return {"product": _public_product(db, product, variant)}
+    return {
+        "product": _public_product(db, product, variant),
+        "website": _public_checkout_website(db, identity.seller_id),
+    }
