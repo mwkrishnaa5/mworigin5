@@ -1,10 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../../lib/api'
 
-type Rack = { id: string; name: string; description: string; status: string; item_count: number; qr_path?: string; qr_svg_data_uri?: string }
+type Rack = { id: string; name: string; description: string; status: string; item_count: number; qr_path?: string; qr_svg_data_uri?: string }\ntype ProductRow = { id: string; name: string; sku: string; status: string }
 
 export default function SellerQrShop() {
-  const [racks, setRacks] = useState<Rack[]>([])
+  const [racks, setRacks] = useState<Rack[]>([])\n  const [products, setProducts] = useState<ProductRow[]>([])
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [productId, setProductId] = useState('')
@@ -66,13 +66,13 @@ export default function SellerQrShop() {
       <section className="panel"><h2>Assign an existing product</h2><p className="muted">Attach a canonical catalogue product. No duplicate product is created.</p>
         <form onSubmit={addProduct} className="form-stack">
           <label>Rack<select value={rackId} onChange={e => setRackId(e.target.value)} required><option value="">Select rack</option>{racks.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
-          <label>Product ID<input value={productId} onChange={e => setProductId(e.target.value.trim())} required placeholder="Existing product ID" /></label>
+          <label>Product<select value={productId} onChange={e => setProductId(e.target.value)} required><option value="">Select existing product</option>{products.map(p => <option key={p.id} value={p.id}>{p.name} · {p.status}</option>)}</select></label>
           <button className="btn btn-primary" disabled={busy || !rackId}>Add to rack</button>
         </form>
       </section>
     </div>
     <section className="panel" style={{ marginTop: 20 }}><h2>Generate product QR</h2><p className="muted">The product QR remains linked to the canonical product when moved between racks.</p>
-      <form onSubmit={generateProductQr} className="form-row"><label className="grow">Product ID<input value={qrProductId} onChange={e => setQrProductId(e.target.value.trim())} required placeholder="Existing product ID" /></label><button className="btn btn-primary" disabled={busy}>Generate QR link</button></form>
+      <form onSubmit={generateProductQr} className="form-row"><label className="grow">Product<select value={qrProductId} onChange={e => setQrProductId(e.target.value)} required><option value="">Select existing product</option>{products.map(p => <option key={p.id} value={p.id}>{p.name} · {p.status}</option>)}</select></label><button className="btn btn-primary" disabled={busy}>Generate QR link</button></form>
     </section>
     {lastQr ? <section className="panel" style={{ marginTop: 20 }}><h2>Latest QR code</h2><p><a href={lastQr} target="_blank" rel="noreferrer">{window.location.origin + lastQr}</a></p>{lastQrSvg ? <img src={lastQrSvg} alt="Smart QR Shop code" style={{ width: 220, maxWidth: '100%' }} /> : null}<button className="btn btn-secondary" onClick={() => window.print()}>Print this page</button></section> : null}
     <section className="panel" style={{ marginTop: 20 }}><h2>Your racks</h2>
