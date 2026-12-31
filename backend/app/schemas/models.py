@@ -2184,6 +2184,8 @@ class PublicTrustRecordOut(ORMModel):
     status: str
     title: str
     summary: str
+    evidence_source: str = "unknown"
+    evidence_label: str = ""
     verified_at: datetime | None = None
     created_at: datetime
 

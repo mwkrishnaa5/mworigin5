@@ -21,6 +21,7 @@ from app.models import (
 )
 from app.schemas.models import ExternalOrderEventIn, ExternalOrderTrackingOut, ExternalOrderTrackingEventOut
 from app.services.commerce import order_number
+from app.services.trust_engine import record_order_created, record_order_status
 from app.services.advertising import record_ad_conversion
 from app.services.notifications import notify
 
@@ -238,6 +239,7 @@ def record_event(
                         line_total_paise=amount_paise,
                     )
                 )
+        record_order_created(db, order)
     else:
         order.status = order_status or order.status
         order.payment_status = payment_status or order.payment_status
@@ -290,6 +292,23 @@ def record_event(
             },
         )
     )
+
+    if payment_status == "paid":
+        record_order_status(
+            db,
+            order,
+            "payment.supplier_reported",
+            "pending",
+            "Payment was reported by the authenticated supplier.",
+            {
+                "payment_status": payment_status,
+                "payment_method": "external",
+                "evidence_source": "supplier_reported",
+                "supplier_order_id": payload.supplier_order_id,
+                "signature_verified": signature_verified,
+                "independent_verification": False,
+            },
+        )
 
     referral.order_id = order.id
     referral.status = order.status

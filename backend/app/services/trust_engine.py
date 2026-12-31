@@ -161,14 +161,19 @@ def record_order_created(db: Session, order: Order, user_id: str | None = None) 
         subject_type="payment",
         subject_id=order.id,
         event_type="payment.recorded",
-        status="verified" if order.payment_status == "paid" else "pending",
+        status="pending",
         title=f"Payment for {order.number}",
-        summary=f"{order.payment_method.upper()} · {order.payment_status}",
+        summary=(
+            f"{order.payment_method.upper()} · {order.payment_status} · "
+            + ("Supplier-reported payment evidence" if order.source == "external"
+               else "Seller-reported payment evidence")
+        ),
         evidence={
             "order_id": order.id,
             "payment_method": order.payment_method,
             "payment_status": order.payment_status,
             "total_paise": order.total_paise,
+            "evidence_source": "supplier_reported" if order.source == "external" else "seller_reported",
         },
         created_by=user_id,
     )
@@ -355,6 +360,38 @@ def _seller_payload(seller: Seller | None) -> dict:
     }
 
 
+_EVIDENCE_LABELS = {
+    "seller_reported": "Seller-reported",
+    "supplier_reported": "Supplier-reported",
+    "buyer_handover_verified": "Buyer handover verified",
+    "provider_verified": "Payment-provider verified",
+    "platform_recorded": "Platform-recorded",
+}
+
+
+def _public_records(records: list[TrustRecord]) -> list[dict]:
+    return [
+        {
+            "id": row.id,
+            "public_id": row.public_id,
+            "subject_type": row.subject_type,
+            "subject_id": row.subject_id,
+            "event_type": row.event_type,
+            "status": row.status,
+            "title": row.title,
+            "summary": row.summary,
+            "evidence_source": (row.evidence or {}).get("evidence_source", "unknown"),
+            "evidence_label": _EVIDENCE_LABELS.get(
+                (row.evidence or {}).get("evidence_source"),
+                "Evidence source not stated",
+            ),
+            "verified_at": row.verified_at,
+            "created_at": row.created_at,
+        }
+        for row in records
+    ]
+
+
 def subject_payload(db: Session, public_id: str) -> dict | None:
     first = db.query(TrustRecord).filter(TrustRecord.public_id == public_id).first()
     if not first:
@@ -383,7 +420,7 @@ def subject_payload(db: Session, public_id: str) -> dict | None:
         "title": latest.title,
         "summary": latest.summary,
         "seller": _seller_payload(seller),
-        "records": records,
+        "records": _public_records(records),
         "qr_url": qr_url,
         "verification_url": verification_url,
     }
@@ -434,7 +471,7 @@ def product_payload(db: Session, public_id: str) -> dict | None:
             else {}
         ),
         "seller": _seller_payload(seller),
-        "records": records,
+        "records": _public_records(records),
         "verification_url": _public_url(f"/trust/product/{identity.public_id}"),
         "qr_url": f"/api/v1/public/trust/products/{identity.public_id}/qr.svg",
     }

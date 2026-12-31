@@ -485,7 +485,7 @@ def test_product_checkout_link_returns_current_price_and_enforces_moq(client):
     assert order.status_code == 422
 
 
-def test_customer_delivery_confirmation_does_not_mark_cod_paid(client):
+def test_customer_delivery_confirmation_does_not_mark_cod_paid(client, db):
     _, seller_headers, product = setup_shop(client, slug="shop-cod-confirm", stock=5)
     placed = client.post(
         "/api/v1/public/sites/shop-cod-confirm/orders",
@@ -519,6 +519,25 @@ def test_customer_delivery_confirmation_does_not_mark_cod_paid(client):
     assert payment.status_code == 200, payment.text
     assert payment.json()["payment_status"] == "paid"
     assert payment.json()["events"][-1]["event_type"] == "payment.confirmed"
+
+    from app.models import TrustRecord
+
+    payment_records = (
+        db.query(TrustRecord)
+        .filter(
+            TrustRecord.subject_type == "payment",
+            TrustRecord.subject_id == order["id"],
+        )
+        .all()
+    )
+    assert any(
+        record.event_type == "payment.seller_confirmed"
+        and record.status == "pending"
+        and record.evidence.get("evidence_source") == "seller_reported"
+        and record.evidence.get("independent_verification") is False
+        for record in payment_records
+    )
+    assert not any(record.event_type == "payment.captured" for record in payment_records)
 
 
 def test_customer_complaint_evidence_is_private_and_seller_scoped(client):

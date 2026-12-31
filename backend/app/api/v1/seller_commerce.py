@@ -280,9 +280,12 @@ def update_order(
         record_order_status(
             db, order,
             "payment.refunded",
-            "verified",
-            f"Payment marked {data['payment_status']} by the seller.",
-            {"payment_status": data["payment_status"]},
+            "pending",
+            "Payment refund was reported by the seller.",
+            {
+                "payment_status": data["payment_status"],
+                "evidence_source": "seller_reported",
+            },
             user.id,
         )
 
@@ -332,10 +335,14 @@ def confirm_order_payment(
     record_order_status(
         db,
         order,
-        "payment.captured",
-        "verified",
-        "Seller reconciled and confirmed payment.",
-        {"payment_method": order.payment_method},
+        "payment.seller_confirmed",
+        "pending",
+        "Seller reconciled and reported payment.",
+        {
+            "payment_method": order.payment_method,
+            "evidence_source": "seller_reported",
+            "independent_verification": False,
+        },
         user.id,
     )
     audit.record(

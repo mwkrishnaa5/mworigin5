@@ -16,6 +16,9 @@ function RecordList({ records }: { records: PublicTrustRecord[] }) {
           <div>
             <strong>{record.title || titleCase(record.event_type)}</strong>
             <div className="small muted">{record.summary}</div>
+            {record.evidence_label ? (
+              <div className="small muted">Evidence: {record.evidence_label}</div>
+            ) : null}
             <div className="small muted">Record {record.public_id} · {formatDate(record.created_at)}</div>
           </div>
         </div>

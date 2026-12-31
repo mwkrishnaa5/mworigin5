@@ -1312,6 +1312,8 @@ export interface PublicTrustRecord {
   status: 'pending' | 'verified' | 'failed' | 'revoked' | string
   title: string
   summary: string
+  evidence_source: string
+  evidence_label: string
   verified_at: string | null
   created_at: string
 }
