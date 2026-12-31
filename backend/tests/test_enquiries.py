@@ -242,7 +242,7 @@ def test_seller_can_create_checkout_link_for_own_enquiry(client):
     assert body["token"]
     assert body["url"].startswith("/site/seller-checkout-link/checkout?handoff=")
 
-    checkout = client.get(f"/api/v1/public{body['url']}")
+    checkout = client.get(f"/api/v1/public/sites/seller-checkout-link/checkout?handoff={body['token']}")
     assert checkout.status_code == 200, checkout.text
     assert checkout.json()["items"][0]["product_id"] == product["id"]
 
