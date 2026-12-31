@@ -1,13 +1,12 @@
 import csv
 import io
-import io
 import re
 
 import segno
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query, Request, Response, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
