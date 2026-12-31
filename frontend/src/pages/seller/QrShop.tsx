@@ -3,10 +3,13 @@ import { api } from '../../lib/api'
 
 type Rack = { id: string; name: string; description: string; status: string; item_count: number; qr_path?: string; qr_svg_data_uri?: string }
 type ProductRow = { id: string; name: string; sku: string; status: string }
+type RackItem = { id: string; product_id: string; product_name: string; product_variant_id: string | null; variant_name: string; sort_order: number }
 
 export default function SellerQrShop() {
   const [racks, setRacks] = useState<Rack[]>([])
   const [products, setProducts] = useState<ProductRow[]>([])
+  const [selectedRack, setSelectedRack] = useState('')
+  const [rackItems, setRackItems] = useState<RackItem[]>([])
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [productId, setProductId] = useState('')
@@ -29,6 +32,24 @@ export default function SellerQrShop() {
     }
   }
   useEffect(() => { void load() }, [])
+
+  async function openRack(id: string) {
+    setSelectedRack(id); setError('')
+    try {
+      const rows = await api.get<RackItem[]>('/seller/qr-shop/racks/' + id + '/items')
+      setRackItems(rows)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load rack products.') }
+  }
+
+  async function removeRackItem(itemId: string) {
+    if (!selectedRack) return
+    setBusy(true); setError('')
+    try {
+      await api.del('/seller/qr-shop/racks/' + selectedRack + '/items/' + itemId)
+      await openRack(selectedRack); await load()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not remove product.') }
+    finally { setBusy(false) }
+  }
 
   async function createRack(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
@@ -89,7 +110,8 @@ export default function SellerQrShop() {
     </section>
     {lastQr ? <section className="panel" style={{ marginTop: 20 }}><h2>Latest QR code</h2><p><a href={lastQr} target="_blank" rel="noreferrer">{window.location.origin + lastQr}</a></p>{lastQrSvg ? <img src={lastQrSvg} alt="Smart QR Shop code" style={{ width: 220, maxWidth: '100%' }} /> : null}<button className="btn btn-secondary" onClick={() => window.print()}>Print this page</button></section> : null}
     <section className="panel" style={{ marginTop: 20 }}><h2>Your racks</h2>
-      {racks.length ? <div className="table-wrap"><table><thead><tr><th>Rack</th><th>Products</th><th>Status</th></tr></thead><tbody>{racks.map(r => <tr key={r.id}><td><strong>{r.name}</strong><div className="small muted">{r.description}</div></td><td>{r.item_count}</td><td>{r.status} <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void rotateRackQr(r.id)}>Reprint / rotate QR</button></td></tr>)}</tbody></table></div> : <p className="muted">No racks yet. Create your first rack above.</p>}
+      {racks.length ? <div className="table-wrap"><table><thead><tr><th>Rack</th><th>Products</th><th>Status</th></tr></thead><tbody>{racks.map(r => <tr key={r.id}><td><strong>{r.name}</strong><div className="small muted">{r.description}</div></td><td>{r.item_count}</td><td>{r.status} <button className="btn btn-secondary btn-sm" onClick={() => void openRack(r.id)}>Manage products</button> <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void rotateRackQr(r.id)}>Reprint / rotate QR</button></td></tr>)}</tbody></table></div> : <p className="muted">No racks yet. Create your first rack above.</p>}
     </section>
+    {selectedRack ? <section className="panel" style={{ marginTop: 20 }}><h2>Rack products</h2>{rackItems.length ? <div className="table-wrap"><table><thead><tr><th>Product</th><th>Variant</th><th>Action</th></tr></thead><tbody>{rackItems.map(item => <tr key={item.id}><td>{item.product_name}</td><td>{item.variant_name || 'All variants'}</td><td><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void removeRackItem(item.id)}>Remove</button></td></tr>)}</tbody></table></div> : <p className="muted">No products assigned to this rack.</p>}</section> : null}
   </div>
 }
