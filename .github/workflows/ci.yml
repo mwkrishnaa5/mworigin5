@@ -32,7 +32,8 @@ jobs:
           DATABASE_URL: sqlite:////tmp/mworigin-ci-migrations.db
         run: |
           alembic upgrade head
-          alembic downgrade -1
+          alembic check
+          alembic downgrade 667daf571701
           alembic upgrade head
 
   frontend:
