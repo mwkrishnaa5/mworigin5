@@ -42,6 +42,8 @@ import SellerIntegrations from './pages/seller/Integrations'
 import SellerWebsitePage from './pages/seller/Website'
 import SellerOrders from './pages/seller/Orders'
 import SellerInventory from './pages/seller/Inventory'
+import SellerQrShop from './pages/seller/QrShop'
+import QrLanding from './pages/customer/QrLanding'
 import SellerWebsitePreview from './pages/seller/WebsitePreview'
 import SellerApps from './pages/seller/Apps'
 import SellerAnalytics from './pages/seller/Analytics'
@@ -145,6 +147,8 @@ export default function App() {
       <Route path="trust/product/:publicId" element={<ProductTrustPage />} />
       <Route path="trust/seller/:slug" element={<SellerTrustPage />} />
       <Route path="trust/:publicId" element={<TrustPage />} />
+      <Route path="qr/racks/:token" element={<QrLanding />} />
+      <Route path="qr/products/:token" element={<QrLanding />} />
 
       <Route path="seller/onboarding" element={<RequireAuth><SellerOnboarding /></RequireAuth>} />
       <Route path="seller" element={<RequireAuth><SellerLayout /></RequireAuth>}>
@@ -168,6 +172,7 @@ export default function App() {
           <Route path="verification" element={<SellerVerification />} />
           <Route path="orders" element={<SellerOrders />} />
           <Route path="inventory" element={<SellerInventory />} />
+          <Route path="qr-shop" element={<SellerQrShop />} />
           <Route path="website" element={<SellerWebsitePage />} />
           <Route path="website/preview" element={<SellerWebsitePreview />} />
           <Route path="integrations" element={<SellerIntegrations />} />
