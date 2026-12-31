@@ -206,3 +206,20 @@ def test_public_site_reviews_checkout_and_safety(client):
         },
     )
     assert bad_order.status_code == 422
+
+
+def test_published_shop_exposes_printable_qr_code(client):
+    _, headers, _ = make_seller(client, "QR Shop")
+    created = create_website(client, headers, slug="qr-shop")
+    assert created.status_code == 201, created.text
+
+    draft_qr = client.get("/api/v1/seller/website/qr.svg", headers=headers)
+    assert draft_qr.status_code == 422
+
+    published = client.post("/api/v1/seller/website/publish", headers=headers)
+    assert published.status_code == 200, published.text
+
+    qr = client.get("/api/v1/seller/website/qr.svg", headers=headers)
+    assert qr.status_code == 200, qr.text
+    assert "image/svg+xml" in qr.headers["content-type"]
+    assert "<svg" in qr.text
