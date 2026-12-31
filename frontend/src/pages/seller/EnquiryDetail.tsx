@@ -7,6 +7,11 @@ import { enquiryTypeLabel } from '../../lib/sellerTypes'
 import type { Enquiry } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
 
+function whatsappNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '')
+  return digits.length === 10 ? `91${digits}` : digits
+}
+
 export default function SellerEnquiryDetail() {
   const { id } = useParams()
   const { data, loading, error, reload } = useApi<Enquiry>(id ? `/seller/enquiries/${id}` : null)
@@ -84,7 +89,7 @@ export default function SellerEnquiryDetail() {
       const result = await api.post<{ token: string; url: string; expires_at: string }>(`/seller/enquiries/${id}/checkout-link`)
       const checkoutUrl = new URL(result.url, window.location.origin).toString()
       const message = `Hello ${data?.contact_name || 'there'}, here is your MWOrigin checkout link for enquiry ${data?.number || ''}: ${checkoutUrl}. Please review the products, final prices and delivery details before placing your order. This link expires in 24 hours.`
-      const phone = (data?.contact_phone || '').replace(/\D/g, '')
+      const phone = whatsappNumber(data?.contact_phone || '')
       if (!phone) throw new Error('The buyer has not shared a WhatsApp phone number')
       setCheckoutShareUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`)
       setActionInfo('Checkout link created. Open WhatsApp to send it to the buyer.')
