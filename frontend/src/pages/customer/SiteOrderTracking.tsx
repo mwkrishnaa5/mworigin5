@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ErrorNote, PageLoader, StatusBadge } from '../../components/ui'
-import { api } from '../../lib/api'
+import { api, API_BASE_URL } from '../../lib/api'
 import { formatDate, formatINR, titleCase } from '../../lib/format'
 import type { OrderComplaint, OrderTrust, PublicOrder, Warranty } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
@@ -424,7 +424,7 @@ export default function SiteOrderTracking() {
           <div className="card">
             <h3 style={{ fontSize: '1rem' }}>Invoice and support</h3>
             {order.payment_status === 'paid' ? (
-              <a className="btn btn-ghost btn-block" href={`/api/v1/public/orders/${order.public_token}/invoice`} target="_blank" rel="noreferrer">View paid invoice</a>
+              <a className="btn btn-ghost btn-block" href={`${API_BASE_URL}/public/orders/${order.public_token}/invoice`} target="_blank" rel="noreferrer">View paid invoice</a>
             ) : (
               <p className="small muted">Your invoice becomes available here after the seller confirms receipt of payment.</p>
             )}
