@@ -1,14 +1,18 @@
 import csv
 import io
+import io
 import re
+
+import segno
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response, Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.constants import WEBSITE_RESERVED_SLUGS
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import Conflict, NotFound, ValidationError
@@ -51,6 +55,39 @@ def _slug_taken(db: Session, slug: str, exclude_id: str | None = None) -> bool:
     if exclude_id:
         query = query.filter(SellerWebsite.id != exclude_id)
     return query.first() is not None
+
+
+@router.get("/website/qr.svg", response_class=Response)
+def seller_shop_qr(
+    seller: CurrentSeller,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return a printable QR code for the seller's published MWOrigin storefront."""
+    website = _owned_website(db, seller.id)
+    if website.status != "published":
+        raise ValidationError("Publish your website before downloading its shop QR code")
+
+    request_origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed_origins = [origin.rstrip("/") for origin in settings.cors_origin_list]
+    if request_origin not in allowed_origins:
+        request_origin = next(
+            (origin for origin in allowed_origins if origin.startswith("https://")),
+            settings.creator_frontend_url.rstrip("/"),
+        )
+    target = f"{request_origin}/site/{website.slug}?source=shop_qr"
+    qr = segno.make(target, error="M")
+    output = io.StringIO()
+    qr.save(output, kind="svg", scale=8, border=4, dark="#102a43", light="#ffffff")
+    return Response(
+        content=output.getvalue(),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="{website.slug}-shop-qr.svg"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/website", response_model=SellerWebsiteOut | None)
