@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../../lib/api'
 
-type Rack = { id: string; name: string; description: string; status: string; item_count: number; qr_path?: string }
+type Rack = { id: string; name: string; description: string; status: string; item_count: number; qr_path?: string; qr_svg_data_uri?: string }
 
 export default function SellerQrShop() {
   const [racks, setRacks] = useState<Rack[]>([])
@@ -11,6 +11,7 @@ export default function SellerQrShop() {
   const [rackId, setRackId] = useState('')
   const [qrProductId, setQrProductId] = useState('')
   const [lastQr, setLastQr] = useState('')
+  const [lastQrSvg, setLastQrSvg] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -29,7 +30,7 @@ export default function SellerQrShop() {
     event.preventDefault(); setBusy(true); setError('')
     try {
       const row = await api.post<Rack>('/seller/qr-shop/racks', { name, description })
-      setLastQr(row.qr_path ?? ''); setName(''); setDescription(''); await load()
+      setLastQr(row.qr_path ?? ''); setLastQrSvg(row.qr_svg_data_uri ?? ''); setName(''); setDescription(''); await load()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not create rack.') }
     finally { setBusy(false) }
   }
@@ -45,8 +46,8 @@ export default function SellerQrShop() {
   async function generateProductQr(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
     try {
-      const result = await api.post<{ qr_path: string }>('/seller/qr-shop/products/' + qrProductId + '/qr', {})
-      setLastQr(result.qr_path)
+      const result = await api.post<{ qr_path: string; qr_svg_data_uri: string }>('/seller/qr-shop/products/' + qrProductId + '/qr', {})
+      setLastQr(result.qr_path); setLastQrSvg(result.qr_svg_data_uri)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not generate product QR.') }
     finally { setBusy(false) }
   }
@@ -73,7 +74,7 @@ export default function SellerQrShop() {
     <section className="panel" style={{ marginTop: 20 }}><h2>Generate product QR</h2><p className="muted">The product QR remains linked to the canonical product when moved between racks.</p>
       <form onSubmit={generateProductQr} className="form-row"><label className="grow">Product ID<input value={qrProductId} onChange={e => setQrProductId(e.target.value.trim())} required placeholder="Existing product ID" /></label><button className="btn btn-primary" disabled={busy}>Generate QR link</button></form>
     </section>
-    {lastQr ? <section className="panel" style={{ marginTop: 20 }}><h2>Latest QR destination</h2><p><a href={lastQr} target="_blank" rel="noreferrer">{lastQr}</a></p><button className="btn btn-secondary" onClick={() => window.print()}>Print this page</button><p className="small muted">Printable QR artwork will be added in the next UI pass.</p></section> : null}
+    {lastQr ? <section className="panel" style={{ marginTop: 20 }}><h2>Latest QR code</h2><p><a href={lastQr} target="_blank" rel="noreferrer">{window.location.origin + lastQr}</a></p>{lastQrSvg ? <img src={lastQrSvg} alt="Smart QR Shop code" style={{ width: 220, maxWidth: '100%' }} /> : null}<button className="btn btn-secondary" onClick={() => window.print()}>Print this page</button></section> : null}
     <section className="panel" style={{ marginTop: 20 }}><h2>Your racks</h2>
       {racks.length ? <div className="table-wrap"><table><thead><tr><th>Rack</th><th>Products</th><th>Status</th></tr></thead><tbody>{racks.map(r => <tr key={r.id}><td><strong>{r.name}</strong><div className="small muted">{r.description}</div></td><td>{r.item_count}</td><td>{r.status}</td></tr>)}</tbody></table></div> : <p className="muted">No racks yet. Create your first rack above.</p>}
     </section>
