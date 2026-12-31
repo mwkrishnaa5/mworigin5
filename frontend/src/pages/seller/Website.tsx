@@ -244,6 +244,25 @@ export default function SellerWebsitePage() {
       <ErrorNote message={actionError} />
       {message ? <div className="alert alert-success mb-2">{message}</div> : null}
 
+      {website?.status === 'published' ? (
+        <div className="card mb-2">
+          <div className="row-between" style={{ alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div>
+              <h2 style={{ marginBottom: 4 }}>Shop QR sticker</h2>
+              <p className="small muted">Print this QR and place it at your entrance or counter. Customers can scan it to open your live catalogue.</p>
+              <a className="btn btn-primary btn-sm" href="/api/v1/seller/website/qr.svg" download={`${website.slug}-shop-qr.svg`}>Download printable QR</a>
+            </div>
+            <img
+              src="/api/v1/seller/website/qr.svg"
+              alt={`QR code for ${website.name}`}
+              width={190}
+              height={190}
+              style={{ background: 'white', padding: 8, border: '1px solid var(--border)', borderRadius: 12 }}
+            />
+          </div>
+        </div>
+      ) : null}
+
       <div className="card card-lg mb-2" style={{ background: 'linear-gradient(135deg, #143c6b, #1f4e8c)', color: 'white', border: 0 }}>
         <div className="row-between">
           <div style={{ maxWidth: 720 }}>
