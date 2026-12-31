@@ -296,7 +296,7 @@ export default function SellerOrders() {
                     Confirm reconciled payment
                   </button>
                 ) : null}
-                {selected.payment_status !== 'paid' && website?.upi_id ? (
+                { !['paid', 'refunded'].includes(selected.payment_status) && !['cancelled', 'returned'].includes(selected.status) && website?.upi_id ? (
                   <button className="btn btn-primary btn-sm mt-1" disabled={busy} onClick={() => void generatePaymentLink()}>
                     Generate UPI payment link
                   </button>
