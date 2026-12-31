@@ -1,11 +1,16 @@
 import hashlib
 import secrets
+import base64
+import io
+
+import segno
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.config import settings
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import Conflict, NotFound, ValidationError
 from app.core.utils import new_id, utcnow
@@ -45,6 +50,14 @@ def _token() -> str:
 def _token_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
+
+
+def _qr_data_uri(path: str) -> str:
+    target = settings.public_base_url.rstrip("/") + path
+    output = io.BytesIO()
+    segno.make(target, error="M").save(output, kind="svg", scale=5, border=2)
+    encoded = base64.b64encode(output.getvalue()).decode("ascii")
+    return "data:image/svg+xml;base64," + encoded
 
 def _rack_owned(db: Session, seller_id: str, rack_id: str) -> ShopRack:
     rack = db.query(ShopRack).filter(ShopRack.id == rack_id, ShopRack.seller_id == seller_id).first()
@@ -105,6 +118,7 @@ def create_rack(
     db.refresh(rack)
     result = _rack_out(rack)
     result["qr_path"] = f"/qr/racks/{raw_token}"
+    result["qr_svg_data_uri"] = _qr_data_uri(result["qr_path"])
     return result
 
 
@@ -260,6 +274,7 @@ def create_product_qr(
         "product_variant_id": payload.product_variant_id,
         "status": identity.status,
         "qr_path": f"/qr/products/{raw_token}",
+        "qr_svg_data_uri": _qr_data_uri(f"/qr/products/{raw_token}"),
     }
 
 
