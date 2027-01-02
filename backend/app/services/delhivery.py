@@ -4,6 +4,7 @@ Uses seller-independent platform credentials; do not mark delivery complete from
 an unauthenticated client request. Carrier callbacks are authenticated separately.
 """
 from typing import Any
+import json
 
 import httpx
 
@@ -49,16 +50,18 @@ def create_shipment(order: dict[str, Any], items: list[dict[str, Any]], pickup_l
         response = httpx.post(
             f"{base}/api/cmu/create.json",
             headers={"Authorization": f"Token {settings.delhivery_api_token}"},
-            data={"format": "json", "data": __import__("json").dumps(body)},
+            data={"format": "json", "data": json.dumps(body)},
             timeout=25.0,
         )
         response.raise_for_status()
         data = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise ServiceUnavailable("Delhivery booking failed; verify pickup location and account configuration") from exc
-    rows = data.get("packages") or data.get("success") or []
+    rows = data.get("packages") or []
     if isinstance(rows, dict):
         rows = [rows]
+    if not isinstance(rows, list):
+        rows = []
     waybill = str(rows[0].get("waybill", "")) if rows and isinstance(rows[0], dict) else ""
     if not waybill:
         raise ServiceUnavailable("Delhivery did not return a waybill")
