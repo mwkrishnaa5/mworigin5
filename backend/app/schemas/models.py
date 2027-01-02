@@ -2366,6 +2366,9 @@ class OrderItemOut(ORMModel):
     quantity: int
     unit_price_paise: int
     line_total_paise: int
+    hsn_sac_code: str = ""
+    gst_rate: float = 0
+    tax_paise: int = 0
 
 
 class OrderEventOut(ORMModel):
