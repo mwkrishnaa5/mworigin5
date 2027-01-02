@@ -84,7 +84,7 @@ export function useSiteCart(slug: string) {
       .then((remote) => {
         if (!active) return
         const merged = mergeLines(remote.items ?? [], read(slug))
-        write(slug, merged)
+        localStorage.setItem(key(slug), JSON.stringify(merged))
         setLines(merged)
       })
       .catch(() => {
@@ -100,7 +100,7 @@ export function useSiteCart(slug: string) {
     if (!slug || !hydrated || authLoading) return
     const cartKey = getCartKey(slug)
     const snapshot = lines.map((line) => ({ product_id: line.product_id, quantity: line.quantity }))
-    write(slug, snapshot)
+    try { localStorage.setItem(key(slug), JSON.stringify(snapshot)) } catch { /* API sync still proceeds. */ }
     const timer = window.setTimeout(() => {
       void api.put(`/public/sites/${slug}/cart`, { cart_key: cartKey, items: snapshot }).catch(() => {
         // Local storage remains the offline fallback; the next change/reload retries the sync.
