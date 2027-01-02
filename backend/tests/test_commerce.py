@@ -1262,6 +1262,37 @@ def test_checkout_calculates_product_gst_and_snapshots_hsn(client):
         assert item.tax_paise == expected_tax
 
 
+def test_seller_can_issue_credit_note_against_paid_order(client):
+    from app.core.db import SessionLocal
+    from app.models import Order, CreditNote
+
+    _seller_user, seller_headers, product = setup_shop(client, slug="credit-note-shop")
+    placed = client.post(
+        "/api/v1/public/sites/credit-note-shop/orders",
+        json=order_payload(product["id"], quantity=1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+    with SessionLocal() as db:
+        row = db.get(Order, order["id"])
+        row.payment_status = "paid"
+        db.commit()
+    amount = order["total_paise"] // 2
+    issued = client.post(
+        f"/api/v1/seller/orders/{order['id']}/credit-notes",
+        json={"reason": "Partial goods returned", "amount_paise": amount, "tax_paise": 0},
+        headers=seller_headers,
+    )
+    assert issued.status_code == 201, issued.text
+    assert issued.json()["status"] == "issued"
+    document = client.get(issued.json()["invoice_url"], headers=seller_headers)
+    assert document.status_code == 200
+    assert "Credit Note" in document.text
+    with SessionLocal() as db:
+        assert db.query(CreditNote).filter(CreditNote.order_id == order["id"]).count() == 1
+
+
 def test_invoice_shows_gstin_and_splits_intra_and_inter_state_tax(client):
     from app.core.db import SessionLocal
     from app.models import Order, Seller
