@@ -78,3 +78,39 @@ def send_template(
     if not message_id:
         raise ServiceUnavailable("WhatsApp Cloud API did not return a message ID")
     return {"message_id": message_id, "recipient": digits, "template": template_name}
+
+
+def send_text(db: Session, seller_id: str, recipient: str, message: str) -> dict:
+    """Send a free-form reply; Meta enforces its 24-hour customer-service window."""
+    phone_number_id, token = _credentials(db, seller_id)
+    digits = re.sub(r"\\D", "", recipient)
+    text = message.strip()
+    if not 8 <= len(digits) <= 15:
+        raise ValidationError("Customer phone number is invalid")
+    if not text or len(text) > 4096:
+        raise ValidationError("WhatsApp reply must contain 1–4096 characters")
+    version = settings.whatsapp_graph_version.strip()
+    if not re.fullmatch(r"v\\d+\\.\\d+", version):
+        raise ServiceUnavailable("WhatsApp Graph API version is invalid")
+    try:
+        response = httpx.post(
+            f"https://graph.facebook.com/{version}/{phone_number_id}/messages",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": digits,
+                "type": "text",
+                "text": {"preview_url": False, "body": text},
+            },
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        result = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ServiceUnavailable("WhatsApp reply failed; use an approved template outside the 24-hour window") from exc
+    messages = result.get("messages") if isinstance(result, dict) else None
+    message_id = str(messages[0].get("id", "")) if messages else ""
+    if not message_id:
+        raise ServiceUnavailable("WhatsApp Cloud API did not return a message ID")
+    return {"message_id": message_id, "recipient": digits}
