@@ -1,25 +1,51 @@
-"""Shiprocket API adapter. Credentials are read only from server configuration."""
+"""Shiprocket API adapter with encrypted per-seller credentials and legacy global fallback."""
 from typing import Any
+import json
+
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy.orm import Session
 
 import httpx
 
 from app.core.config import settings
 from app.core.errors import ServiceUnavailable
+from app.models import IntegrationConnection
 
 
-def _credentials() -> tuple[str, str, str]:
+def _credentials(db: Session | None = None, seller_id: str | None = None) -> tuple[str, str, str]:
+    if db is not None and seller_id:
+        connection = db.query(IntegrationConnection).filter(
+            IntegrationConnection.seller_id == seller_id,
+            IntegrationConnection.provider == "shiprocket",
+            IntegrationConnection.status == "configured",
+        ).first()
+        if connection:
+            encrypted = str((connection.config or {}).get("credentials_encrypted", ""))
+            if not encrypted or not settings.business_data_encryption_key:
+                raise ServiceUnavailable("Seller Shiprocket credentials cannot be decrypted")
+            try:
+                raw = Fernet(settings.business_data_encryption_key.encode()).decrypt(encrypted.encode())
+                credentials = json.loads(raw.decode())
+            except (InvalidToken, ValueError, TypeError) as exc:
+                raise ServiceUnavailable("Seller Shiprocket credentials are invalid") from exc
+            email = str(credentials.get("email", "")).strip()
+            password = str(credentials.get("password", ""))
+            base_url = settings.shiprocket_base_url.rstrip("/")
+            if email and password and base_url.startswith("https://"):
+                return email, password, base_url
+            raise ServiceUnavailable("Seller Shiprocket account configuration is incomplete")
     email = settings.shiprocket_email.strip()
     password = settings.shiprocket_password
     base_url = settings.shiprocket_base_url.rstrip("/")
     if not email or not password:
-        raise ServiceUnavailable("Shiprocket is not configured for this environment")
+        raise ServiceUnavailable("Shiprocket is not configured for this seller")
     if not base_url.startswith("https://"):
         raise ServiceUnavailable("Shiprocket base URL must use HTTPS")
     return email, password, base_url
 
 
-def _request(method: str, path: str, *, body: dict | None = None) -> dict[str, Any]:
-    email, password, base_url = _credentials()
+def _request(method: str, path: str, *, body: dict | None = None, db: Session | None = None, seller_id: str | None = None) -> dict[str, Any]:
+    email, password, base_url = _credentials(db, seller_id)
     try:
         login = httpx.post(
             f"{base_url}/auth/login",
@@ -48,7 +74,7 @@ def _request(method: str, path: str, *, body: dict | None = None) -> dict[str, A
         raise ServiceUnavailable("Shiprocket request failed; verify provider account and shipment status") from exc
 
 
-def create_shipment(order: dict, items: list[dict], pickup_location: str = "Primary") -> dict:
+def create_shipment(order: dict, items: list[dict], pickup_location: str = "Primary", *, db: Session | None = None, seller_id: str | None = None) -> dict:
     if not items:
         raise ServiceUnavailable("Cannot book a shipment without order items")
     body = {
@@ -74,21 +100,21 @@ def create_shipment(order: dict, items: list[dict], pickup_location: str = "Prim
         "height": 10,
         "weight": 0.5,
     }
-    return _request("POST", "/orders/create/adhoc", body=body)
+    return _request("POST", "/orders/create/adhoc", body=body, db=db, seller_id=seller_id)
 
 
-def assign_awb(shipment_id: int, courier_id: int | None = None) -> dict:
+def assign_awb(shipment_id: int, courier_id: int | None = None, *, db: Session | None = None, seller_id: str | None = None) -> dict:
     body: dict[str, Any] = {"shipment_id": shipment_id}
     if courier_id is not None:
         body["courier_id"] = courier_id
-    return _request("POST", "/courier/assign/awb", body=body)
+    return _request("POST", "/courier/assign/awb", body=body, db=db, seller_id=seller_id)
 
 
-def track_awb(awb: str) -> dict:
-    return _request("GET", f"/courier/track/awb/{awb}")
+def track_awb(awb: str, *, db: Session | None = None, seller_id: str | None = None) -> dict:
+    return _request("GET", f"/courier/track/awb/{awb}", db=db, seller_id=seller_id)
 
 
-def create_return(order: dict, items: list[dict], pickup_location: str = "Primary") -> dict:
+def create_return(order: dict, items: list[dict], pickup_location: str = "Primary", *, db: Session | None = None, seller_id: str | None = None) -> dict:
     body = {
         "order_id": f"R-{order['number']}",
         "order_date": order["order_date"],
@@ -117,4 +143,4 @@ def create_return(order: dict, items: list[dict], pickup_location: str = "Primar
         "weight": 0.5,
         "pickup_location": pickup_location,
     }
-    return _request("POST", "/orders/create/return", body=body)
+    return _request("POST", "/orders/create/return", body=body, db=db, seller_id=seller_id)
