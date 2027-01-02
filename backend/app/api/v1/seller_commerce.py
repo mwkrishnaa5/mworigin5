@@ -495,9 +495,12 @@ def send_order_whatsapp_template(
     user: CurrentUser,
     template_name: str = Query(default="mworigin_order_update", min_length=2, max_length=128),
     language: str = Query(default="en", min_length=2, max_length=10),
+    opt_in_confirmed: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
     order = _owned_order(db, seller.id, order_id)
+    if not opt_in_confirmed:
+        raise ValidationError("Confirm that the customer opted in to receive WhatsApp messages before sending")
     if not order.customer_phone:
         raise ValidationError("Customer phone number is missing")
     from app.services.whatsapp_cloud import send_template
@@ -529,7 +532,7 @@ def send_order_whatsapp_template(
             event_type="whatsapp.template_sent",
             actor_role="seller",
             note="WhatsApp Cloud API accepted an approved template message.",
-            meta={"message_id": result["message_id"], "template": template_name},
+            meta={"message_id": result["message_id"], "template": template_name, "customer_opt_in_confirmed": True},
         )
     )
     audit.record(
