@@ -425,6 +425,32 @@ def save_whatsapp_connection(
     }
 
 
+@router.post("/whatsapp-connection/verify")
+def verify_whatsapp_account(
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    row = db.query(WhatsAppConnection).filter(
+        WhatsAppConnection.seller_id == seller.id,
+        WhatsAppConnection.mode == "cloud_api",
+    ).first()
+    if not row:
+        raise NotFound("WhatsApp Cloud API connection not found")
+    from app.services.whatsapp_cloud import verify_account
+
+    result = verify_account(db, seller.id, row.provider_waba_id)
+    row.last_verified_at = utcnow()
+    row.status = "verified" if result["phone_verified"] else "configured"
+    audit.record(
+        db, user, "whatsapp.account_verified", "seller", seller.id,
+        {"phone_verified": result["phone_verified"], "approved_template_count": len(result["approved_templates"])},
+    )
+    db.commit()
+    result["connection_status"] = row.status
+    return result
+
+
 @router.delete("/whatsapp-connection")
 def disconnect_whatsapp(seller: CurrentSeller, user: CurrentUser, db: Session = Depends(get_db)):
     row = db.query(WhatsAppConnection).filter(WhatsAppConnection.seller_id == seller.id).first()
