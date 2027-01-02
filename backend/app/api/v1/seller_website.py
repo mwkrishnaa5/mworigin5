@@ -197,6 +197,44 @@ def seller_rack_analytics(
     }
 
 
+@router.get("/website/analytics/rack-sales")
+def seller_rack_sales_analytics(
+    seller: CurrentSeller,
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    """Aggregate completed order value by the most recent matching rack QR scan."""
+    website = _owned_website(db, seller.id)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    orders = (
+        db.query(Order)
+        .filter(Order.website_id == website.id, Order.seller_id == seller.id, Order.placed_at >= cutoff)
+        .all()
+    )
+    racks = {}
+    for order in orders:
+        if order.status in ("cancelled", "returned"):
+            continue
+        attribution = order.attribution or {}
+        rack_code = attribution.get("rack_code")
+        if not rack_code:
+            continue
+        row = racks.setdefault(rack_code, {"orders": 0, "sales_paise": 0})
+        row["orders"] += 1
+        row["sales_paise"] += order.total_paise
+    return {
+        "days": days,
+        "attribution_window_days": 30,
+        "total_attributed_orders": sum(row["orders"] for row in racks.values()),
+        "total_attributed_sales_paise": sum(row["sales_paise"] for row in racks.values()),
+        "racks": [
+            {"rack_code": code, **values}
+            for code, values in sorted(racks.items(), key=lambda item: item[1]["sales_paise"], reverse=True)
+        ],
+        "attribution_basis": "latest same-visitor rack scan within 30 days before order",
+    }
+
+
 @router.get("/website", response_model=SellerWebsiteOut | None)
 def get_website(seller: CurrentSeller, db: Session = Depends(get_db)):
     return db.query(SellerWebsite).filter(SellerWebsite.seller_id == seller.id).first()
