@@ -1158,6 +1158,39 @@ def test_whatsapp_cloud_template_send_and_signed_delivery_callback(client, monke
     assert connection.json()["status"] == "configured"
     assert "access_token" not in connection.json()
 
+    class FakeGetResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    def fake_meta_get(url, **kwargs):
+        if url.endswith("/phone-number-1"):
+            return FakeGetResponse({
+                "verified_name": "MWOrigin Shop",
+                "display_phone_number": "+91 99999 99999",
+                "status": "CONNECTED",
+                "code_verification_status": "VERIFIED",
+                "quality_rating": "GREEN",
+            })
+        return FakeGetResponse({"data": [
+            {"name": "mworigin_order_update", "status": "APPROVED", "language": "en", "category": "UTILITY"},
+            {"name": "pending_template", "status": "PENDING", "language": "en", "category": "UTILITY"},
+        ]})
+
+    monkeypatch.setattr(whatsapp_cloud.httpx, "get", fake_meta_get)
+    verified_account = client.post(
+        "/api/v1/seller/whatsapp-connection/verify",
+        headers=seller_headers,
+    )
+    assert verified_account.status_code == 200, verified_account.text
+    assert verified_account.json()["phone_verified"] is True
+    assert len(verified_account.json()["approved_templates"]) == 1
+
     class FakeResponse:
         def raise_for_status(self):
             return None
