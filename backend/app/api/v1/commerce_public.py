@@ -582,8 +582,10 @@ async def delhivery_webhook(request: Request, db: Session = Depends(get_db)):
     event_id = request.headers.get("x-delhivery-event-id", "").strip()
     event_id = (event_id or hashlib.sha256(raw_body).hexdigest())[:160]
     order = db.query(Order).filter(
-        Order.courier == "Delhivery", Order.tracking_number == waybill
+        Order.courier == "Delhivery",
+        or_(Order.tracking_number == waybill, Order.provider_return_id == waybill),
     ).with_for_update().first()
+    is_return = bool(order and order.provider_return_id == waybill)
     record = ProviderWebhookEvent(
         provider="delhivery", provider_event_id=event_id,
         event_type="shipment.status", payload={
@@ -606,7 +608,18 @@ async def delhivery_webhook(request: Request, db: Session = Depends(get_db)):
         mapped = "delivered" if "deliver" in normalized else (
             "shipped" if any(term in normalized for term in ("transit", "dispatch", "pickup", "manifest")) else ""
         )
-        if mapped and order.status not in ("cancelled", "returned") and order.status != mapped:
+        if is_return:
+            if mapped:
+                if mapped == "delivered":
+                    order.status = "returned"
+                db.add(OrderEvent(
+                    order_id=order.id,
+                    event_type=f"shipment.return.{mapped}",
+                    actor_role="system",
+                    note=f"Authenticated Delhivery reverse-pickup callback: {status_text}",
+                    meta={"provider": "delhivery", "return_waybill": waybill},
+                ))
+        elif mapped and order.status not in ("cancelled", "returned") and order.status != mapped:
             order.status = mapped
             if mapped == "delivered":
                 order.delivered_at = datetime.now(timezone.utc)
