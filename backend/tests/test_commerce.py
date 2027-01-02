@@ -1101,7 +1101,7 @@ def test_whatsapp_cloud_template_send_and_signed_delivery_callback(client, monke
 
     monkeypatch.setattr(whatsapp_cloud.httpx, "post", lambda *args, **kwargs: FakeResponse())
     sent = client.post(
-        f"/api/v1/seller/orders/{order['id']}/whatsapp/send-template?template_name=mworigin_order_update",
+        f"/api/v1/seller/orders/{order['id']}/whatsapp/send-template?template_name=mworigin_order_update&opt_in_confirmed=true",
         headers=seller_headers,
     )
     assert sent.status_code == 200, sent.text
