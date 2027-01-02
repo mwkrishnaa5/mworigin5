@@ -1293,6 +1293,39 @@ def test_seller_can_issue_credit_note_against_paid_order(client):
         assert db.query(CreditNote).filter(CreditNote.order_id == order["id"]).count() == 1
 
 
+def test_shiprocket_account_credentials_are_encrypted_per_seller(client, monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.core.config import settings
+    from app.core.db import SessionLocal
+    from app.models import IntegrationConnection, Seller
+    from app.services.shiprocket import _credentials
+
+    _seller_user, seller_headers, _product = setup_shop(client, slug="seller-shiprocket")
+    monkeypatch.setattr(settings, "business_data_encryption_key", Fernet.generate_key().decode())
+    saved = client.post(
+        "/api/v1/seller/shiprocket-connection",
+        json={
+            "email": "seller-shiprocket@example.com",
+            "password": "private-shiprocket-password",
+            "pickup_location": "Hyderabad Warehouse",
+        },
+        headers=seller_headers,
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["configured"] is True
+    assert "password" not in saved.text
+    with SessionLocal() as db:
+        seller = db.query(Seller).filter(Seller.business_name == "Order Shop").first()
+        connection = db.query(IntegrationConnection).filter(
+            IntegrationConnection.seller_id == seller.id,
+            IntegrationConnection.provider == "shiprocket",
+        ).one()
+        assert "private-shiprocket-password" not in str(connection.config)
+        email, password, _base = _credentials(db, seller.id)
+        assert email == "seller-shiprocket@example.com"
+        assert password == "private-shiprocket-password"
+
+
 def test_invoice_shows_gstin_and_splits_intra_and_inter_state_tax(client):
     from app.core.db import SessionLocal
     from app.models import Order, Seller
