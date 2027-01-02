@@ -1,5 +1,6 @@
 import hashlib
 import math
+import httpx
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
@@ -424,6 +425,45 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
     return {"received": True, "stored": stored}
 
 
+@router.post("/public/orders/{token}/razorpay-order")
+def create_public_razorpay_order(token: str, db: Session = Depends(get_db)):
+    """Create a payment order from a public order token; capture is confirmed only by webhook."""
+    order = _order_by_public_token(db, token)
+    if order.payment_status in ("paid", "refunded", "refund_pending") or order.status in ("cancelled", "returned"):
+        raise ValidationError("This order is not eligible for payment")
+    if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        raise ValidationError("Online payment is not currently available")
+    if order.total_paise <= 0:
+        raise ValidationError("Order total must be greater than zero")
+    if order.provider_order_id:
+        return {"key_id": settings.razorpay_key_id, "provider_order_id": order.provider_order_id,
+                "amount": order.total_paise, "currency": "INR", "order_number": order.number}
+    try:
+        response = httpx.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(settings.razorpay_key_id, settings.razorpay_key_secret),
+            json={"amount": order.total_paise, "currency": "INR", "receipt": order.number,
+                  "notes": {"mworigin_order_id": order.id, "mworigin_order_number": order.number}},
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ValidationError("Razorpay could not prepare this payment") from exc
+    provider_order_id = str(data.get("id", ""))
+    if not provider_order_id or data.get("amount") != order.total_paise or data.get("currency") != "INR":
+        raise ValidationError("Razorpay returned an invalid payment order")
+    order.provider_order_id = provider_order_id
+    order.payment_method = "razorpay"
+    order.payment_status = "pending"
+    db.add(OrderEvent(order_id=order.id, event_type="payment.provider_order_created",
+                      actor_role="system", note="Customer checkout prepared with Razorpay.",
+                      meta={"provider_order_id": provider_order_id}))
+    db.commit()
+    return {"key_id": settings.razorpay_key_id, "provider_order_id": provider_order_id,
+            "amount": order.total_paise, "currency": "INR", "order_number": order.number}
+
+
 @router.post("/webhooks/razorpay")
 async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     """Authenticate, durably record, and idempotently reconcile Razorpay callbacks."""
@@ -440,12 +480,58 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         raise ValidationError("Razorpay event ID is required")
 
     event_type = str(payload.get("event", ""))[:100]
-    payment = (
-        (payload.get("payload") or {}).get("payment", {}).get("entity", {})
-        if isinstance(payload.get("payload"), dict) else {}
-    )
+    payload_root = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+    payment = (payload_root.get("payment") or {}).get("entity", {})
+    refund = (payload_root.get("refund") or {}).get("entity", {})
     if not isinstance(payment, dict):
         payment = {}
+    if not isinstance(refund, dict):
+        refund = {}
+    if event_type.startswith("refund."):
+        provider_payment_id = str(refund.get("payment_id", ""))
+        order = db.query(Order).filter(
+            Order.payment_method == "razorpay",
+            Order.payment_reference == provider_payment_id,
+        ).with_for_update().first() if provider_payment_id else None
+        safe_payload = {
+            "event": event_type, "refund_id": str(refund.get("id", ""))[:100],
+            "payment_id": provider_payment_id[:100], "amount": refund.get("amount"),
+            "status": str(refund.get("status", ""))[:30],
+        }
+        record = ProviderWebhookEvent(
+            provider="razorpay", provider_event_id=event_id, event_type=event_type,
+            payload=safe_payload, order_id=order.id if order else None, status="received",
+        )
+        db.add(record)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            return {"received": True, "duplicate": True}
+        amount = refund.get("amount")
+        refund_id = str(refund.get("id", ""))
+        valid = bool(
+            order and refund_id and refund_id == order.provider_refund_id
+            and isinstance(amount, int) and not isinstance(amount, bool)
+            and amount == order.total_paise
+            and str(refund.get("status", "")).lower() == "processed"
+        )
+        if event_type == "refund.processed" and valid:
+            order.payment_status = "refunded"
+            record.status = "processed"
+            db.add(OrderEvent(
+                order_id=order.id, event_type="payment.refunded", actor_role="system",
+                note="Razorpay confirmed refund settlement.",
+                meta={"provider": "razorpay", "refund_id": refund_id, "amount_paise": amount},
+            ))
+        else:
+            record.status = "ignored" if event_type != "refund.processed" else "rejected"
+            if event_type == "refund.processed" and not valid:
+                record.error = "Refund settlement did not match the pending refund"
+        record.processed_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"received": True, "processed": record.status == "processed"}
+
     notes = payment.get("notes") if isinstance(payment.get("notes"), dict) else {}
     order = None
     order_id = str(notes.get("mworigin_order_id") or notes.get("order_id") or "")
@@ -458,21 +544,14 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         order = db.query(Order).filter(Order.provider_order_id == str(payment.get("order_id"))).with_for_update().first()
 
     safe_payload = {
-        "event": event_type,
-        "payment_id": str(payment.get("id", ""))[:100],
+        "event": event_type, "payment_id": str(payment.get("id", ""))[:100],
         "razorpay_order_id": str(payment.get("order_id", ""))[:100],
-        "amount": payment.get("amount"),
-        "currency": str(payment.get("currency", ""))[:8],
-        "status": str(payment.get("status", ""))[:30],
-        "order_id": order.id if order else "",
+        "amount": payment.get("amount"), "currency": str(payment.get("currency", ""))[:8],
+        "status": str(payment.get("status", ""))[:30], "order_id": order.id if order else "",
     }
     record = ProviderWebhookEvent(
-        provider="razorpay",
-        provider_event_id=event_id,
-        event_type=event_type,
-        payload=safe_payload,
-        order_id=order.id if order else None,
-        status="received",
+        provider="razorpay", provider_event_id=event_id, event_type=event_type,
+        payload=safe_payload, order_id=order.id if order else None, status="received",
     )
     db.add(record)
     try:
@@ -480,52 +559,39 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     except IntegrityError:
         db.rollback()
         return {"received": True, "duplicate": True}
-
     if event_type != "payment.captured":
         record.status = "ignored"
         record.processed_at = datetime.now(timezone.utc)
         db.commit()
         return {"received": True, "processed": False}
-
     if not order:
         record.status = "unmatched"
         record.error = "No MWOrigin order mapping found"
         db.commit()
         return {"received": True, "processed": False, "reason": "order_not_found"}
-
     amount = payment.get("amount")
     currency = str(payment.get("currency", "")).upper()
     payment_status = str(payment.get("status", "")).lower()
     if (
-        not payment.get("id")
-        or not isinstance(amount, int)
-        or isinstance(amount, bool)
-        or amount != order.total_paise
-        or currency != "INR"
-        or payment_status != "captured"
-        or not order.provider_order_id
-        or str(payment.get("order_id", "")) != order.provider_order_id
+        not payment.get("id") or not isinstance(amount, int) or isinstance(amount, bool)
+        or amount != order.total_paise or currency != "INR" or payment_status != "captured"
+        or not order.provider_order_id or str(payment.get("order_id", "")) != order.provider_order_id
     ):
         record.status = "rejected"
         record.error = "Payment amount, currency, or capture status did not match the order"
         db.commit()
         return {"received": True, "processed": False, "reason": "payment_mismatch"}
-
-    if order.payment_status == "refunded":
+    if order.payment_status in ("refunded", "refund_pending"):
         record.status = "rejected"
-        record.error = "Refunded order cannot be marked paid by a late callback"
+        record.error = "Refund-pending or refunded order cannot be marked paid by a late callback"
     elif order.payment_status != "paid":
         order.payment_status = "paid"
         order.payment_reference = str(payment.get("id", ""))[:120]
-        db.add(
-            OrderEvent(
-                order_id=order.id,
-                event_type="payment.captured",
-                actor_role="system",
-                note="Razorpay confirmed the captured payment.",
-                meta={"provider": "razorpay", "provider_payment_id": order.payment_reference},
-            )
-        )
+        db.add(OrderEvent(
+            order_id=order.id, event_type="payment.captured", actor_role="system",
+            note="Razorpay confirmed the captured payment.",
+            meta={"provider": "razorpay", "provider_payment_id": order.payment_reference},
+        ))
         record.status = "processed"
     else:
         record.status = "duplicate"
