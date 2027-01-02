@@ -775,3 +775,42 @@ def test_order_records_recent_rack_qr_attribution(client):
         "orders": 1,
         "sales_paise": product["price_paise"] * 2,
     }
+
+
+def test_order_records_product_qr_attribution_and_analytics(client):
+    _, seller_headers, product = setup_shop(client, stock=10)
+    visitor_id = "visitor-product-order-0001"
+    scan = client.post(
+        "/api/v1/public/sites/shop-orders/visits",
+        json={
+            "visitor_id": visitor_id,
+            "event": "product_scan",
+            "path": "/site/shop-orders?source=product_qr",
+            "product_id": product["id"],
+        },
+        headers=csrf_headers(client),
+    )
+    assert scan.status_code == 202, scan.text
+
+    payload = order_payload(product["id"], quantity=1)
+    payload["visitor_id"] = visitor_id
+    placed = client.post(
+        "/api/v1/public/sites/shop-orders/orders",
+        json=payload,
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    attribution = placed.json()["order"]["attribution"]
+    assert attribution["scan_source"] == "product_scan"
+    assert attribution["scanned_product_id"] == product["id"]
+
+    analytics = client.get(
+        "/api/v1/seller/website/analytics/qr-sales?days=30",
+        headers=seller_headers,
+    )
+    assert analytics.status_code == 200, analytics.text
+    body = analytics.json()
+    assert body["total_attributed_orders"] == 1
+    assert body["products"][0]["product_id"] == product["id"]
+    assert body["products"][0]["orders"] == 1
+    assert body["products"][0]["order_value_paise"] == product["price_paise"]
