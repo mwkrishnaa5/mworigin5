@@ -937,9 +937,9 @@ def test_razorpay_order_creation_and_signed_webhook_are_idempotent(client, monke
     )
     assert placed.status_code == 201, placed.text
     order = placed.json()["order"]
-    settings.razorpay_key_id = "rzp_test_key"
-    settings.razorpay_key_secret = "rzp_test_secret"
-    settings.razorpay_webhook_secret = "webhook-secret"
+    monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_key")
+    monkeypatch.setattr(settings, "razorpay_key_secret", "rzp_test_secret")
+    monkeypatch.setattr(settings, "razorpay_webhook_secret", "webhook-secret")
 
     class FakeResponse:
         def raise_for_status(self):
