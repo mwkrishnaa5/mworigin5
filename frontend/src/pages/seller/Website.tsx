@@ -116,6 +116,11 @@ export default function SellerWebsitePage() {
   const [slugState, setSlugState] = useState('')
   const [rackCode, setRackCode] = useState('A-01')
   const { data: rackAnalytics, reload: reloadRackAnalytics } = useApi<{ total_scans: number; racks: { rack_code: string; scans: number; unique_visitors: number }[]; sales_attributed: boolean }>(website?.status === 'published' ? '/seller/website/analytics/racks?days=30' : null)
+  const { data: qrSales, reload: reloadQrSales } = useApi<{
+    total_attributed_orders: number
+    racks: { rack_code: string; orders: number; order_value_paise: number }[]
+    products: { product_id: string; product_name: string; orders: number; order_value_paise: number }[]
+  }>(website?.status === 'published' ? '/seller/website/analytics/qr-sales?days=30' : null)
 
   useEffect(() => {
     setForm(formFrom(website, seller?.business_name, seller?.phone, seller?.notification_email))
@@ -283,13 +288,13 @@ export default function SellerWebsitePage() {
             >
               Download rack QR
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void reloadRackAnalytics()}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void reloadRackAnalytics(); void reloadQrSales() }}>
               Refresh scans
             </button>
           </div>
           <div className="row-between mt-2">
             <strong>{rackAnalytics?.total_scans ?? 0} rack scans · last 30 days</strong>
-            <span className="small muted">Sales attribution is not enabled yet.</span>
+            <span className="small muted">{qrSales?.total_attributed_orders ?? 0} QR-attributed orders</span>
           </div>
           {rackAnalytics?.racks?.length ? (
             <div className="table-wrap mt-1">
@@ -303,6 +308,26 @@ export default function SellerWebsitePage() {
               </table>
             </div>
           ) : <p className="small muted mt-1">No rack scans recorded yet.</p>}
+          {qrSales ? (
+            <div className="mt-2">
+              <strong>QR-attributed order value · last 30 days</strong>
+              <p className="small muted">Order value is not proof of payment. Attribution uses the latest matching scan from the same visitor within 30 days.</p>
+              {qrSales.racks.length ? (
+                <div className="table-wrap mt-1">
+                  <table><thead><tr><th>Rack</th><th>Orders</th><th>Order value</th></tr></thead>
+                    <tbody>{qrSales.racks.map((rack) => <tr key={rack.rack_code}><td>{rack.rack_code}</td><td>{rack.orders}</td><td>{formatINR(rack.order_value_paise)}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              ) : null}
+              {qrSales.products.length ? (
+                <div className="table-wrap mt-1">
+                  <table><thead><tr><th>Product QR</th><th>Orders</th><th>Order value</th></tr></thead>
+                    <tbody>{qrSales.products.map((product) => <tr key={product.product_id}><td>{product.product_name}</td><td>{product.orders}</td><td>{formatINR(product.order_value_paise)}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
