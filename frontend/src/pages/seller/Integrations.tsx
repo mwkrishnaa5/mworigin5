@@ -290,8 +290,8 @@ export default function SellerIntegrations() {
             {whatsappForm.mode === 'cloud_api' ? (
               <>
                 <div className="field"><label>WhatsApp Business Account ID</label><input required value={whatsappForm.provider_waba_id} onChange={(event) => setWhatsappForm((current) => ({ ...current, provider_waba_id: event.target.value }))} /></div>
-                <div className="field"><label>Phone number ID</label><input required value={whatsappForm.provider_phone_number_id} onChange={(event) => setWhatsappForm((current) => ({ ...current, provider_phone_number_id: event.target.value }))} /></div>
-                <div className="field"><label>Permanent/system-user access token</label><input type="password" required={!whatsapp.data?.id} value={whatsappForm.access_token} onChange={(event) => setWhatsappForm((current) => ({ ...current, access_token: event.target.value }))} autoComplete="new-password" /><span className="hint">Encrypted at rest. Never returned to the browser.</span></div>
+                <div className="field"><label>Phone number ID</label><input required={!whatsapp.data?.id || whatsapp.data?.mode !== "cloud_api"} value={whatsappForm.provider_phone_number_id} onChange={(event) => setWhatsappForm((current) => ({ ...current, provider_phone_number_id: event.target.value }))} /></div>
+                <div className="field"><label>Permanent/system-user access token</label><input type="password" required={!whatsapp.data?.id || whatsapp.data?.mode !== "cloud_api"} value={whatsappForm.access_token} onChange={(event) => setWhatsappForm((current) => ({ ...current, access_token: event.target.value }))} autoComplete="new-password" /><span className="hint">Encrypted at rest. Never returned to the browser.</span></div>
               </>
             ) : null}
             <button className="btn btn-primary btn-sm" disabled={busy} type="submit">Save WhatsApp connection</button>
