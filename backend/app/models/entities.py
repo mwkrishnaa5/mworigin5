@@ -1372,6 +1372,7 @@ class Order(Base, TimestampMixin):
         Index("ix_orders_customer", "customer_user_id", "placed_at"),
         Index("ix_orders_website", "website_id", "placed_at"),
         Index("ix_orders_idempotency", "seller_id", "idempotency_key"),
+        Index("ix_orders_quotation", "quotation_id"),
     )
 
 
