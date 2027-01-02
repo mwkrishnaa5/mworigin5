@@ -121,7 +121,7 @@ def seller_product_qr(
         media_type="image/svg+xml",
         headers={
             "Cache-Control": "private, no-store",
-            "Content-Disposition": f'inline; filename="{website.slug}-{product.sku or product.id}-qr.svg"',
+            "Content-Disposition": f'inline; filename="{website.slug}-product-{product.id}-qr.svg"',
             "X-Content-Type-Options": "nosniff",
         },
     )
