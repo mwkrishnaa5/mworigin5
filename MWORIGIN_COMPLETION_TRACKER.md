@@ -1,6 +1,6 @@
 # MWOrigin Completion Tracker
 
-**Updated:** 2026-12-31
+**Updated:** 2027-01-02
 **Branch:** `main`
 **Use with:** [Next Agent Handover](MWORIGIN_NEXT_AGENT_HANDOVER.md), [Defect Inventory](MWORIGIN_COMPLETE_DEFECT_INVENTORY.md), and [Production Release Plan](docs/PRODUCTION_RELEASE_PLAN.md).
 
@@ -28,6 +28,8 @@ Statuses describe repository evidence, not live production deployment.
 | META-01 | Blocked | Instagram/Meta | External access required | Obtain authorized app/account/scopes/KMS/callback; verify a real test connection and revocation before claiming integration. |
 | PRIV-02 | Blocked | Unified analytics/AdSense | Legal/product/external approval required | Do not add visitor tracking or enable AdSense until purpose, consent, retention/deletion, publisher and policy requirements are approved. |
 | UX-01 | Medium | Bundle/accessibility | Partial | Investigate the latest 836.51 kB minified JS chunk using measured code splitting; test responsive, keyboard and accessibility paths. |
+
+| CS-01 | High | Connected Shop Commerce | Partial; latest commerce + CRM changes CI pending; production rollout pending | Existing shop/product/rack QR, enquiry handoff, UPI link and manual reconciliation remain. Latest branch adds recent visitor QR-to-order attribution, rack/product attributed order-value API and seller Website UI; regression tests were added but latest commits have no returned CI run. Server cart persistence and guest-to-account sync are now coded with regression coverage (CI pending). Quotation-bound checkout now snapshots line prices, GST/tax and freight into orders and invoices, with regression coverage (latest CI pending). Still pending: automated payment gateway webhooks, WhatsApp Cloud API, courier APIs/webhooks, cart concurrency/expiry validation, tax invoice compliance review, and full security/browser/production acceptance. Seller CRM now has a unified seller-scoped timeline API and UI for enquiries, quotations, orders and follow-ups; latest test and frontend changes are CI-pending. Order value is not payment evidence. See `docs/CONNECTED_SHOP_COMMERCE_IMPLEMENTATION.md`. |
 
 ## Latest local verification
 

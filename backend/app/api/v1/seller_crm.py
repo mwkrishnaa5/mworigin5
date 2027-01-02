@@ -7,6 +7,8 @@ from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ValidationError
 from app.core.utils import utcnow
 from app.models import (
+    ChannelConversation,
+    ChannelMessage,
     CrmCustomer,
     CrmFollowUp,
     Enquiry,
@@ -14,6 +16,7 @@ from app.models import (
     IntegrationLead,
     InstagramConnection,
     Order,
+    ProviderWebhookEvent,
     Product,
     Quotation,
     WhatsAppConnection,
@@ -25,8 +28,127 @@ from app.schemas.models import (
     CrmFollowUpOut,
 )
 from app.services import audit
+from app.services.whatsapp_cloud import send_text
 
 router = APIRouter(prefix="/seller/crm", tags=["seller CRM"])
+
+
+@router.get("/conversations")
+def list_channel_conversations(
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+    status: str = Query(default="open", max_length=20),
+):
+    query = db.query(ChannelConversation).filter(
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    )
+    if status != "all":
+        query = query.filter(ChannelConversation.status == status)
+    rows = query.order_by(ChannelConversation.last_message_at.desc()).limit(200).all()
+    result = []
+    for row in rows:
+        messages = db.query(ChannelMessage).filter(
+            ChannelMessage.conversation_id == row.id
+        ).order_by(ChannelMessage.created_at.desc()).limit(50).all()
+        result.append({
+            "id": row.id, "customer_id": row.customer_id,
+            "participant_external_id": row.participant_external_id,
+            "participant_name": row.participant_name,
+            "status": row.status, "unread_count": row.unread_count,
+            "assigned_user_id": row.assigned_user_id,
+            "last_message_at": row.last_message_at,
+            "messages": [{
+                "id": message.id, "provider_message_id": message.provider_message_id,
+                "direction": message.direction, "body": message.body,
+                "status": message.status, "created_at": message.created_at,
+            } for message in reversed(messages)],
+        })
+    return {"items": result}
+
+
+@router.post("/conversations/{conversation_id}/assign")
+def assign_channel_conversation(
+    conversation_id: str,
+    payload: dict,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChannelConversation).filter(
+        ChannelConversation.id == conversation_id,
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    ).first()
+    if not conversation:
+        raise NotFound("WhatsApp conversation not found")
+    assignee = payload.get("assigned_user_id")
+    if assignee not in (None, "", user.id):
+        raise ValidationError("Only the authenticated seller account can be assigned until seller staff roles are enabled")
+    conversation.assigned_user_id = user.id if assignee in (None, "") else assignee
+    db.commit()
+    return {"id": conversation.id, "assigned_user_id": conversation.assigned_user_id}
+
+
+@router.post("/conversations/{conversation_id}/reply")
+def reply_to_channel_conversation(
+    conversation_id: str,
+    payload: dict,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChannelConversation).filter(
+        ChannelConversation.id == conversation_id,
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    ).with_for_update().first()
+    if not conversation:
+        raise NotFound("WhatsApp conversation not found")
+    body = str(payload.get("message", "")).strip()
+    if not body or len(body) > 4096:
+        raise ValidationError("Reply must contain 1–4096 characters")
+    result = send_text(db, seller.id, conversation.participant_external_id, body)
+    connection = db.query(WhatsAppConnection).filter(
+        WhatsAppConnection.seller_id == seller.id,
+        WhatsAppConnection.mode == "cloud_api",
+        WhatsAppConnection.status.in_(("configured", "verified")),
+    ).first()
+    message = ChannelMessage(
+        conversation_id=conversation.id,
+        provider_message_id=result["message_id"],
+        direction="outbound",
+        sender_external_id=connection.provider_phone_number_id if connection else "",
+        recipient_external_id=conversation.participant_external_id,
+        body=body,
+        media=[],
+        status="sent",
+        raw_event={"source": "seller_crm"},
+    )
+    db.add(message)
+    conversation.assigned_user_id = user.id
+    conversation.last_message_at = utcnow()
+    conversation.status = "open"
+    db.commit()
+    return {"id": message.id, "provider_message_id": message.provider_message_id, "status": message.status}
+
+
+@router.post("/conversations/{conversation_id}/read")
+def mark_channel_conversation_read(
+    conversation_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChannelConversation).filter(
+        ChannelConversation.id == conversation_id,
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    ).first()
+    if not conversation:
+        raise NotFound("WhatsApp conversation not found")
+    conversation.unread_count = 0
+    db.commit()
+    return {"id": conversation.id, "unread_count": 0}
 
 
 @router.get("/channels")
@@ -307,6 +429,143 @@ def customer_detail(customer_id: str, seller: CurrentSeller, db: Session = Depen
     data.order_count = len(orders)
     data.follow_up_count = follow_up_count
     return data
+
+
+@router.get("/customers/{customer_id}/timeline")
+def customer_timeline(
+    customer_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+    limit: int = Query(default=100, ge=1, le=250),
+):
+    """Unified, seller-tenant-scoped customer history across enquiries, quotes, orders and follow-ups."""
+    customer = _owned_customer(db, seller.id, customer_id)
+    identity_filters = [
+        Enquiry.contact_email == customer.email if customer.email else False,
+        Enquiry.contact_phone == customer.phone if customer.phone else False,
+    ]
+    order_filters = [
+        Order.customer_email == customer.email if customer.email else False,
+        Order.customer_phone == customer.phone if customer.phone else False,
+    ]
+    if customer.customer_user_id:
+        identity_filters.append(Enquiry.customer_id == customer.customer_user_id)
+        order_filters.append(Order.customer_user_id == customer.customer_user_id)
+
+    enquiries = (
+        db.query(Enquiry)
+        .filter(Enquiry.seller_id == seller.id, or_(*identity_filters))
+        .order_by(Enquiry.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    orders = (
+        db.query(Order)
+        .filter(Order.seller_id == seller.id, or_(*order_filters))
+        .order_by(Order.placed_at.desc())
+        .limit(limit)
+        .all()
+    )
+    enquiry_ids = [row.id for row in enquiries]
+    quotations = (
+        db.query(Quotation)
+        .filter(Quotation.seller_id == seller.id, Quotation.enquiry_id.in_(enquiry_ids))
+        .order_by(Quotation.created_at.desc())
+        .limit(limit)
+        .all()
+    ) if enquiry_ids else []
+    followups = (
+        db.query(CrmFollowUp)
+        .filter(CrmFollowUp.seller_id == seller.id, CrmFollowUp.customer_id == customer.id)
+        .order_by(CrmFollowUp.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    events = []
+    for row in enquiries:
+        events.append({
+            "type": "enquiry",
+            "id": row.id,
+            "occurred_at": row.created_at,
+            "title": f"Enquiry {row.number}",
+            "status": row.status,
+            "summary": row.contact_name or row.company_name or "Customer enquiry",
+            "amount_paise": row.estimated_total_paise,
+            "href": f"/seller/enquiries/{row.id}",
+        })
+    for row in quotations:
+        events.append({
+            "type": "quotation",
+            "id": row.id,
+            "occurred_at": row.created_at,
+            "title": "Quotation sent",
+            "status": row.status,
+            "summary": row.message,
+            "amount_paise": row.total_paise,
+            "href": f"/seller/enquiries/{row.enquiry_id}",
+        })
+    for row in orders:
+        events.append({
+            "type": "order",
+            "id": row.id,
+            "occurred_at": row.placed_at,
+            "title": f"Order {row.number}",
+            "status": row.status,
+            "summary": f"Payment: {row.payment_status}",
+            "amount_paise": row.total_paise,
+            "href": f"/seller/orders/{row.id}",
+        })
+    order_ids = [row.id for row in orders]
+    whatsapp_events = (
+        db.query(ProviderWebhookEvent)
+        .filter(
+            ProviderWebhookEvent.provider == "whatsapp",
+            ProviderWebhookEvent.order_id.in_(order_ids),
+        )
+        .order_by(ProviderWebhookEvent.received_at.desc())
+        .limit(limit)
+        .all()
+    ) if order_ids else []
+    for row in whatsapp_events:
+        payload = row.payload or {}
+        message_id = str(payload.get("message_id", ""))
+        events.append({
+            "type": "whatsapp",
+            "id": row.id,
+            "occurred_at": row.processed_at or row.received_at,
+            "title": row.event_type.replace(".", " ").replace("_", " ").title(),
+            "status": row.status,
+            "summary": f"WhatsApp message {message_id[:24]}" if message_id else "WhatsApp message activity",
+            "amount_paise": None,
+            "href": f"/seller/orders/{row.order_id}" if row.order_id else "",
+        })
+    for row in followups:
+        events.append({
+            "type": "follow_up",
+            "id": row.id,
+            "occurred_at": row.created_at,
+            "title": row.title,
+            "status": row.status,
+            "summary": row.note,
+            "amount_paise": None,
+            "due_at": row.due_at,
+            "href": "",
+        })
+    events.sort(key=lambda item: item["occurred_at"], reverse=True)
+    truncated = (
+        len(events) > limit
+        or len(enquiries) == limit
+        or len(orders) == limit
+        or len(quotations) == limit
+        or len(followups) == limit
+        or len(whatsapp_events) == limit
+    )
+    return {
+        "customer_id": customer.id,
+        "items": events[:limit],
+        "total": len(events),
+        "truncated": truncated,
+    }
 
 
 @router.get("/follow-ups", response_model=list[CrmFollowUpOut])

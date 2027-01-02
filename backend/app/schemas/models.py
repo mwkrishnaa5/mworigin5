@@ -513,7 +513,7 @@ class PublicSiteReviewsOut(BaseModel):
 
 class SiteVisitIn(BaseModel):
     visitor_id: str = Field(min_length=6, max_length=48)
-    event: Literal["view", "product_view", "checkout_start"] = "view"
+    event: Literal["view", "product_view", "checkout_start", "rack_scan", "product_scan"] = "view"
     path: str = Field(default="", max_length=300)
     product_id: str | None = Field(default=None, max_length=36)
     referrer: str = Field(default="", max_length=400)
@@ -667,6 +667,14 @@ class ProductCreateIn(BaseModel):
             raise ValueError(f"product_type must be one of {PRODUCT_TYPES}")
         return value
 
+    @field_validator("hsn_code")
+    @classmethod
+    def valid_hsn_code(cls, value: str) -> str:
+        value = value.strip()
+        if value and not re.fullmatch(r"\d{4}|\d{6}|\d{8}", value):
+            raise ValueError("HSN/SAC must contain 4, 6 or 8 digits")
+        return value
+
     @field_validator("stock_status")
     @classmethod
     def valid_stock(cls, value: str) -> str:
@@ -708,6 +716,16 @@ class ProductUpdateIn(BaseModel):
     def valid_type(cls, value: str | None) -> str | None:
         if value is not None and value not in PRODUCT_TYPES:
             raise ValueError(f"product_type must be one of {PRODUCT_TYPES}")
+        return value
+
+    @field_validator("hsn_code")
+    @classmethod
+    def valid_hsn_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if value and not re.fullmatch(r"\d{4}|\d{6}|\d{8}", value):
+            raise ValueError("HSN/SAC must contain 4, 6 or 8 digits")
         return value
 
     @field_validator("stock_status")
@@ -1645,6 +1663,8 @@ class WhatsAppConnectionIn(BaseModel):
     phone: str = Field(min_length=6, max_length=20)
     mode: Literal["click_to_chat", "cloud_api"] = "click_to_chat"
     provider_waba_id: str = Field(default="", max_length=80)
+    provider_phone_number_id: str = Field(default="", max_length=80)
+    access_token: str = Field(default="", max_length=2048)
 
     @field_validator("mode")
     @classmethod
@@ -2364,6 +2384,9 @@ class OrderItemOut(ORMModel):
     quantity: int
     unit_price_paise: int
     line_total_paise: int
+    hsn_sac_code: str = ""
+    gst_rate: float = 0
+    tax_paise: int = 0
 
 
 class OrderEventOut(ORMModel):
@@ -2395,6 +2418,7 @@ class OrderOut(ORMModel):
     website_id: str | None = None
     customer_user_id: str | None
     enquiry_id: str | None
+    quotation_id: str | None = None
     status: str
     payment_status: str
     payment_method: str
@@ -2408,6 +2432,7 @@ class OrderOut(ORMModel):
     shipping_state: str
     shipping_pincode: str
     subtotal_paise: int
+    tax_paise: int = 0
     shipping_paise: int
     app_fee_paise: int = 0
     total_paise: int
@@ -2579,6 +2604,11 @@ class PublicCheckoutOut(BaseModel):
     items: list[HandoffItemOut] = Field(default_factory=list)
     handoff_token: str | None = None
     accept_orders: bool = False
+    quotation_id: str | None = None
+    quotation_subtotal_paise: int | None = None
+    quotation_tax_paise: int = 0
+    quotation_shipping_paise: int = 0
+    quotation_total_paise: int | None = None
 
 
 class PublicOrderOut(BaseModel):

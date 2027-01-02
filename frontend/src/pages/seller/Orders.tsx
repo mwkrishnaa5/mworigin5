@@ -7,6 +7,11 @@ import type { Order, OrderComplaint, Page, SellerWebsite } from '../../lib/types
 import { useApi } from '../../lib/useApi'
 
 const STATUSES = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled', 'returned']
+function whatsappNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '')
+  return digits.length === 10 ? `91${digits}` : digits
+}
+
 export default function SellerOrders() {
   const [params] = useSearchParams()
   const [status, setStatus] = useState('')
@@ -27,6 +32,8 @@ export default function SellerOrders() {
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
+  const [paymentShareUrl, setPaymentShareUrl] = useState('')
+  const [returnReason, setReturnReason] = useState('')
 
   useEffect(() => {
     if (!selected) return
@@ -38,6 +45,10 @@ export default function SellerOrders() {
       internal_notes: selected.internal_notes,
     })
   }, [selected])
+
+  useEffect(() => {
+    setPaymentShareUrl('')
+  }, [selectedId])
 
   async function save() {
     if (!selected) return
@@ -92,6 +103,43 @@ export default function SellerOrders() {
     }
   }
 
+  async function requestRazorpayRefund() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ status: string; refund_id: string }>(`/seller/orders/${selected.id}/refund`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(result.status === 'refund_pending'
+        ? 'Refund request accepted by Razorpay. The order will show refunded only after the signed settlement webhook arrives.'
+        : 'Refund request updated.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not request Razorpay refund')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function generatePaymentLink() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    setPaymentShareUrl('')
+    try {
+      const result = await api.post<{ url: string; order_number: string; total_paise: number }>(`/seller/orders/${selected.id}/payment-link`)
+      const customerUrl = new URL(result.url, window.location.origin).toString()
+      const phone = whatsappNumber(selected.customer_phone)
+      const message = `Hello ${selected.customer_name}, please pay ₹${(result.total_paise / 100).toFixed(2)} for MWOrigin order ${result.order_number} using PhonePe or any UPI app: ${customerUrl}. After payment, submit your UPI transaction reference on that page so we can reconcile it.`
+      setPaymentShareUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage('UPI payment link is ready. Open WhatsApp to send it to the customer.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not create payment link')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function updateComplaint(complaint: OrderComplaint, status: string) {
     if (!selected) return
     setBusy(true)
@@ -124,6 +172,53 @@ export default function SellerOrders() {
       setActionError(err instanceof Error ? err.message : 'Could not upload package photo')
     } finally {
       setPhotoBusy(false)
+    }
+  }
+
+  async function bookDelhivery() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ waybill: string }>(`/seller/orders/${selected.id}/delhivery/book`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(`Delhivery shipment booked. Waybill: ${result.waybill}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not book Delhivery shipment')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function refreshDelhivery() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ provider_status: string; order_status: string }>(`/seller/orders/${selected.id}/delhivery/refresh-tracking`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(`Delhivery status: ${result.provider_status || result.order_status}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not refresh Delhivery tracking')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createDelhiveryReturn() {
+    if (!selected || returnReason.trim().length < 3) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ return_waybill: string }>(
+        `/seller/orders/${selected.id}/delhivery/return?reason=${encodeURIComponent(returnReason.trim())}`,
+      )
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(`Delhivery reverse pickup created. Return waybill: ${result.return_waybill}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not create Delhivery return pickup')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -249,6 +344,31 @@ export default function SellerOrders() {
               <label className="small">Courier<input value={form.courier} onChange={(event) => setForm({ ...form, courier: event.target.value })} placeholder="Delhivery, India Post..." /></label>
               <label className="small">Tracking number<input value={form.tracking_number} onChange={(event) => setForm({ ...form, tracking_number: event.target.value })} /></label>
               <label className="small">Tracking URL<input value={form.tracking_url} onChange={(event) => setForm({ ...form, tracking_url: event.target.value })} placeholder="https://..." /></label>
+              {selected.courier === 'Delhivery' ? (
+                <div className="card" style={{ boxShadow: 'none', background: '#f8fafc' }}>
+                  <strong className="small">Delhivery shipment</strong>
+                  {selected.tracking_number ? (
+                    <div className="row" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void refreshDelhivery()}>Refresh tracking</button>
+                      <a className="btn btn-ghost btn-sm" href={`/api/v1/seller/orders/${selected.id}/delhivery/label`} target="_blank" rel="noreferrer">Download label</a>
+                    </div>
+                  ) : (
+                    <button className="btn btn-primary btn-sm" disabled={busy || selected.status !== 'packed'} onClick={() => void bookDelhivery()}>
+                      Book Delhivery shipment
+                    </button>
+                  )}
+                  {selected.status === 'delivered' ? (
+                    <div className="stack mt-1" style={{ gap: '0.35rem' }}>
+                      <label className="small">Return reason
+                        <input value={returnReason} maxLength={250} onChange={(event) => setReturnReason(event.target.value)} placeholder="Reason for customer return" />
+                      </label>
+                      <button className="btn btn-ghost btn-sm" disabled={busy || returnReason.trim().length < 3} onClick={() => void createDelhiveryReturn()}>
+                        Create reverse pickup
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <label className="small">Internal notes<textarea rows={3} value={form.internal_notes} onChange={(event) => setForm({ ...form, internal_notes: event.target.value })} /></label>
               <button className="btn btn-primary" disabled={busy} onClick={() => void save()}>Save order</button>
 
@@ -262,7 +382,15 @@ export default function SellerOrders() {
                   <div className="small mt-1">Buyer reference: <strong>{selected.payment_reference}</strong></div>
                 ) : null}
                 <p className="small muted">Confirm only after checking your own UPI/bank account or receiving COD. Mworigin does not verify or collect payment.</p>
-                {selected.payment_status !== 'paid' ? (
+                {selected.payment_method === 'razorpay' && selected.payment_status === 'refund_pending' ? (
+                  <p className="small muted">Razorpay refund requested. Waiting for authenticated settlement confirmation.</p>
+                ) : null}
+                {selected.payment_method === 'razorpay' && selected.payment_status === 'paid' ? (
+                  <button className="btn btn-ghost btn-sm mt-1" disabled={busy} onClick={() => void requestRazorpayRefund()}>
+                    Request full Razorpay refund
+                  </button>
+                ) : null}
+                {selected.payment_method !== 'razorpay' && !['paid', 'refunded', 'refund_pending'].includes(selected.payment_status) ? (
                   <button
                     className="btn btn-ghost btn-sm"
                     disabled={busy || (selected.payment_method === 'cod' ? selected.status !== 'delivered' : !selected.payment_reference)}
@@ -270,6 +398,26 @@ export default function SellerOrders() {
                   >
                     Confirm reconciled payment
                   </button>
+                ) : null}
+                { !['paid', 'refunded', 'refund_pending'].includes(selected.payment_status) && !['cancelled', 'returned'].includes(selected.status) && website?.upi_id ? (
+                  <button className="btn btn-primary btn-sm mt-1" disabled={busy} onClick={() => void generatePaymentLink()}>
+                    Generate UPI payment link
+                  </button>
+                ) : null}
+                {paymentShareUrl ? (
+                  <a className="btn btn-ghost btn-sm mt-1" href={paymentShareUrl} target="_blank" rel="noreferrer">
+                    Send payment link on WhatsApp
+                  </a>
+                ) : null}
+                {selected.payment_status === 'paid' && selected.website_slug ? (
+                  <a
+                    className="btn btn-primary btn-sm mt-1"
+                    href={`https://wa.me/${whatsappNumber(selected.customer_phone)}?text=${encodeURIComponent(`Payment is confirmed for MWOrigin order ${selected.number}. Your invoice and live order tracking are available here: ${window.location.origin}/site/${selected.website_slug}/order/${selected.public_token}`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Send invoice + tracking on WhatsApp
+                  </a>
                 ) : null}
               </div>
 

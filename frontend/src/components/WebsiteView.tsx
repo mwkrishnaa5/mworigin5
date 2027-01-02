@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { formatDate, formatINR, titleCase } from '../lib/format'
 import { api } from '../lib/api'
@@ -214,10 +214,18 @@ export function WebsiteView({ data, preview = false }: { data: PublicWebsite; pr
   const isExternal = website.mode === 'external' && website.external_url
   const cart = useSiteCart(website.slug)
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { user } = useAuth()
   const canOrder = website.accept_orders && !isExternal && !preview
   const hasExternalCheckout = Boolean(website.checkout_url)
   const [activeProduct, setActiveProduct] = useState<PublicWebsiteProduct | null>(null)
+
+  useEffect(() => {
+    const productId = searchParams.get('product')
+    if (!productId) return
+    const scannedProduct = data.products.find((product) => product.id === productId)
+    if (scannedProduct) setActiveProduct(scannedProduct)
+  }, [data.products, searchParams])
   const [chatOpen, setChatOpen] = useState(false)
   const [reviews, setReviews] = useState<SiteReview[]>(data.reviews ?? [])
   const [reviewFormOpen, setReviewFormOpen] = useState(false)

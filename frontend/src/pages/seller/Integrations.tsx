@@ -17,10 +17,12 @@ export default function SellerIntegrations() {
   const webhooks = useApi<WebhookRow[]>('/seller/webhooks')
   const leads = useApi<IntegrationLead[]>('/seller/integration-leads')
   const whatsapp = useApi<WhatsAppConnection>('/seller/whatsapp-connection')
+  const shiprocket = useApi<{ configured: boolean; pickup_location: string; status: string }>('/seller/shiprocket-connection')
   const [integrationForm, setIntegrationForm] = useState({ provider: 'website', name: '', base_url: '' })
   const [keyName, setKeyName] = useState('')
   const [webhookForm, setWebhookForm] = useState({ url: '', events: ['enquiry.created'] as string[] })
-  const [whatsappForm, setWhatsappForm] = useState({ phone: '', mode: 'click_to_chat', provider_waba_id: '' })
+  const [whatsappForm, setWhatsappForm] = useState({ phone: '', mode: 'click_to_chat', provider_waba_id: '', provider_phone_number_id: '', access_token: '' })
+  const [shiprocketForm, setShiprocketForm] = useState({ email: '', password: '', pickup_location: 'Primary' })
   const [newKey, setNewKey] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -32,8 +34,18 @@ export default function SellerIntegrations() {
       phone: whatsapp.data.phone ?? '',
       mode: whatsapp.data.mode ?? 'click_to_chat',
       provider_waba_id: whatsapp.data.provider_waba_id ?? '',
+      provider_phone_number_id: '',
+      access_token: '',
     })
   }, [whatsapp.data])
+
+  useEffect(() => {
+    if (!shiprocket.data) return
+    setShiprocketForm((current) => ({
+      ...current,
+      pickup_location: shiprocket.data?.pickup_location ?? 'Primary',
+    }))
+  }, [shiprocket.data])
 
   async function addIntegration(event: React.FormEvent) {
     event.preventDefault()
@@ -127,9 +139,10 @@ export default function SellerIntegrations() {
     try {
       await api.post('/seller/whatsapp-connection', whatsappForm)
       await Promise.all([whatsapp.reload(), integrations.reload()])
+      setWhatsappForm((current) => ({ ...current, access_token: '' }))
       setMessage(
         whatsappForm.mode === 'cloud_api'
-          ? 'WhatsApp number saved. Cloud API messaging stays pending until Meta credentials are configured.'
+          ? 'WhatsApp Cloud API credentials encrypted. Verify the Meta phone registration and approved templates from the CRM inbox.'
           : 'WhatsApp click-to-chat connection is active.',
       )
     } catch (err) {
@@ -151,6 +164,37 @@ export default function SellerIntegrations() {
     }
   }
 
+  async function saveShiprocket(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api.post('/seller/shiprocket-connection', shiprocketForm)
+      await shiprocket.reload()
+      setShiprocketForm((current) => ({ ...current, password: '' }))
+      setMessage('Seller Shiprocket account saved with encrypted credentials.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save Shiprocket account')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function disconnectShiprocket() {
+    if (!confirm('Disconnect this seller Shiprocket account?')) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.del('/seller/shiprocket-connection')
+      await shiprocket.reload()
+      setMessage('Seller Shiprocket account disconnected.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not disconnect Shiprocket')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function updateLead(lead: IntegrationLead, status: string) {
     setError('')
     try {
@@ -161,7 +205,7 @@ export default function SellerIntegrations() {
     }
   }
 
-  if (integrations.loading || keys.loading || webhooks.loading || leads.loading || whatsapp.loading) return <PageLoader />
+  if (integrations.loading || keys.loading || webhooks.loading || leads.loading || whatsapp.loading || shiprocket.loading) return <PageLoader />
 
   return (
     <>
@@ -251,10 +295,29 @@ export default function SellerIntegrations() {
             <div className="row-between"><h3 style={{ margin: 0 }}>WhatsApp connection</h3><span className={`badge ${whatsapp.data?.status === 'connected' ? 'badge-green' : 'badge-amber'}`}>{titleCase(whatsapp.data?.status ?? 'disabled')}</span></div>
             <div className="field"><label>Authorised WhatsApp number</label><input value={whatsappForm.phone} onChange={(event) => setWhatsappForm((current) => ({ ...current, phone: event.target.value }))} placeholder="91XXXXXXXXXX" /></div>
             <div className="field"><label>Mode</label><select value={whatsappForm.mode} onChange={(event) => setWhatsappForm((current) => ({ ...current, mode: event.target.value }))}><option value="click_to_chat">Click-to-chat handoff</option><option value="cloud_api">WhatsApp Cloud API (credentials required)</option></select></div>
-            {whatsappForm.mode === 'cloud_api' ? <div className="field"><label>WhatsApp Business Account ID (optional)</label><input value={whatsappForm.provider_waba_id} onChange={(event) => setWhatsappForm((current) => ({ ...current, provider_waba_id: event.target.value }))} /></div> : null}
+            {whatsappForm.mode === 'cloud_api' ? (
+              <>
+                <div className="field"><label>WhatsApp Business Account ID</label><input required value={whatsappForm.provider_waba_id} onChange={(event) => setWhatsappForm((current) => ({ ...current, provider_waba_id: event.target.value }))} /></div>
+                <div className="field"><label>Phone number ID</label><input required={!whatsapp.data?.id || whatsapp.data?.mode !== "cloud_api"} value={whatsappForm.provider_phone_number_id} onChange={(event) => setWhatsappForm((current) => ({ ...current, provider_phone_number_id: event.target.value }))} /></div>
+                <div className="field"><label>Permanent/system-user access token</label><input type="password" required={!whatsapp.data?.id || whatsapp.data?.mode !== "cloud_api"} value={whatsappForm.access_token} onChange={(event) => setWhatsappForm((current) => ({ ...current, access_token: event.target.value }))} autoComplete="new-password" /><span className="hint">Encrypted at rest. Never returned to the browser.</span></div>
+              </>
+            ) : null}
             <button className="btn btn-primary btn-sm" disabled={busy} type="submit">Save WhatsApp connection</button>
             {whatsapp.data?.id ? <button className="btn btn-ghost btn-sm" type="button" onClick={() => void disconnectWhatsApp()}>Disable handoff</button> : null}
             <div className="small muted">{whatsapp.data?.note || 'A WhatsApp link is a communication handoff. Mworigin does not claim that a message was delivered.'}</div>
+          </form>
+
+          <form className="card stack" onSubmit={saveShiprocket}>
+            <div className="row-between">
+              <h3 style={{ margin: 0 }}>Shiprocket account</h3>
+              <span className="badge">{shiprocket.data?.status ?? 'not configured'}</span>
+            </div>
+            <p className="small muted">Use your own merchant account and exact pickup-location name. Credentials are encrypted per seller.</p>
+            <div className="field"><label>Shiprocket account email</label><input type="email" required value={shiprocketForm.email} onChange={(event) => setShiprocketForm((current) => ({ ...current, email: event.target.value }))} /></div>
+            <div className="field"><label>Shiprocket password</label><input type="password" required autoComplete="new-password" value={shiprocketForm.password} onChange={(event) => setShiprocketForm((current) => ({ ...current, password: event.target.value }))} /></div>
+            <div className="field"><label>Pickup location name</label><input required value={shiprocketForm.pickup_location} onChange={(event) => setShiprocketForm((current) => ({ ...current, pickup_location: event.target.value }))} /></div>
+            <button className="btn btn-primary btn-sm" disabled={busy || !shiprocketForm.email || !shiprocketForm.pickup_location}>{busy ? 'Saving…' : 'Save Shiprocket account'}</button>
+            {shiprocket.data?.configured ? <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => void disconnectShiprocket()}>Disconnect account</button> : null}
           </form>
 
           <div className="card stack">

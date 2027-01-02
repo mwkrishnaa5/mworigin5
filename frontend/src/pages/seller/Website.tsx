@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ErrorNote, PageLoader } from '../../components/ui'
-import { api } from '../../lib/api'
+import { api, API_BASE_URL } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { formatINR } from '../../lib/format'
 import type { AppListing, SellerSiteSafety, SellerWebsite, SellerWebsiteAnalytics } from '../../lib/types'
@@ -114,6 +114,13 @@ export default function SellerWebsitePage() {
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState('')
   const [slugState, setSlugState] = useState('')
+  const [rackCode, setRackCode] = useState('A-01')
+  const { data: rackAnalytics, reload: reloadRackAnalytics } = useApi<{ total_scans: number; racks: { rack_code: string; scans: number; unique_visitors: number }[]; sales_attributed: boolean }>(website?.status === 'published' ? '/seller/website/analytics/racks?days=30' : null)
+  const { data: qrSales, reload: reloadQrSales } = useApi<{
+    total_attributed_orders: number
+    racks: { rack_code: string; orders: number; order_value_paise: number }[]
+    products: { product_id: string; product_name: string; orders: number; order_value_paise: number }[]
+  }>(website?.status === 'published' ? '/seller/website/analytics/qr-sales?days=30' : null)
 
   useEffect(() => {
     setForm(formFrom(website, seller?.business_name, seller?.phone, seller?.notification_email))
@@ -243,6 +250,86 @@ export default function SellerWebsitePage() {
 
       <ErrorNote message={actionError} />
       {message ? <div className="alert alert-success mb-2">{message}</div> : null}
+
+      {website?.status === 'published' ? (
+        <div className="card mb-2">
+          <div className="row-between" style={{ alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div>
+              <h2 style={{ marginBottom: 4 }}>Shop QR sticker</h2>
+              <p className="small muted">Print this QR and place it at your entrance or counter. Customers can scan it to open your live catalogue.</p>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void api.download("/seller/website/qr.svg", `${website.slug}-shop-qr.svg`)}>Download printable QR</button>
+            </div>
+            <img
+              src={`${API_BASE_URL}/seller/website/qr.svg`}
+              crossOrigin="use-credentials"
+              alt={`QR code for ${website.name}`}
+              width={190}
+              height={190}
+              style={{ background: 'white', padding: 8, border: '1px solid var(--border)', borderRadius: 12 }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {website?.status === 'published' && website.mode === 'minuteway' ? (
+        <div className="card mb-2">
+          <h2 style={{ marginBottom: 4 }}>Rack QR and scan analytics</h2>
+          <p className="small muted">Create a separate QR for each shelf or rack. Scan counts are recorded against this seller website.</p>
+          <div className="row" style={{ alignItems: 'end', gap: 8, flexWrap: 'wrap' }}>
+            <label className="field" style={{ minWidth: 180 }}>
+              <span>Rack code</span>
+              <input value={rackCode} maxLength={40} onChange={(event) => setRackCode(event.target.value.toUpperCase())} placeholder="A-01" />
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!rackCode.trim() || !!busy}
+              onClick={() => void api.download(`/seller/website/racks/${encodeURIComponent(rackCode.trim())}/qr.svg`, `${website.slug}-rack-${rackCode.trim().toUpperCase()}.svg`).then(() => setMessage('Rack QR downloaded.')).catch((err) => setActionError(err instanceof Error ? err.message : 'Could not download rack QR'))}
+            >
+              Download rack QR
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void reloadRackAnalytics(); void reloadQrSales() }}>
+              Refresh scans
+            </button>
+          </div>
+          <div className="row-between mt-2">
+            <strong>{rackAnalytics?.total_scans ?? 0} rack scans · last 30 days</strong>
+            <span className="small muted">{qrSales?.total_attributed_orders ?? 0} QR-attributed orders</span>
+          </div>
+          {rackAnalytics?.racks?.length ? (
+            <div className="table-wrap mt-1">
+              <table>
+                <thead><tr><th>Rack</th><th>Scans</th><th>Unique visitors</th></tr></thead>
+                <tbody>
+                  {rackAnalytics.racks.map((rack) => (
+                    <tr key={rack.rack_code}><td>{rack.rack_code}</td><td>{rack.scans}</td><td>{rack.unique_visitors}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="small muted mt-1">No rack scans recorded yet.</p>}
+          {qrSales ? (
+            <div className="mt-2">
+              <strong>QR-attributed order value · last 30 days</strong>
+              <p className="small muted">Order value is not proof of payment. Attribution uses the latest matching scan from the same visitor within 30 days.</p>
+              {qrSales.racks.length ? (
+                <div className="table-wrap mt-1">
+                  <table><thead><tr><th>Rack</th><th>Orders</th><th>Order value</th></tr></thead>
+                    <tbody>{qrSales.racks.map((rack) => <tr key={rack.rack_code}><td>{rack.rack_code}</td><td>{rack.orders}</td><td>{formatINR(rack.order_value_paise)}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              ) : null}
+              {qrSales.products.length ? (
+                <div className="table-wrap mt-1">
+                  <table><thead><tr><th>Product QR</th><th>Orders</th><th>Order value</th></tr></thead>
+                    <tbody>{qrSales.products.map((product) => <tr key={product.product_id}><td>{product.product_name}</td><td>{product.orders}</td><td>{formatINR(product.order_value_paise)}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="card card-lg mb-2" style={{ background: 'linear-gradient(135deg, #143c6b, #1f4e8c)', color: 'white', border: 0 }}>
         <div className="row-between">

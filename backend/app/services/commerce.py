@@ -1,13 +1,17 @@
 import html
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import case, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import Forbidden, NotFound, ValidationError
 from app.core.utils import new_id
 from app.models import (
     EnquiryHandoff,
+    EnquiryItem,
+    Quotation,
+    QuotationItem,
     ExternalCheckoutReferral,
     InventoryMovement,
     Order,
@@ -120,9 +124,10 @@ def invoice_html(db: Session, order: Order) -> str:
         .all()
     )
     rows = "".join(
-        f"<tr><td>{html.escape(item.product_name)}</td><td>{html.escape(item.sku or '—')}</td>"
-        f"<td>{item.quantity} {html.escape(item.unit)}</td><td>{_inr(item.unit_price_paise)}</td>"
-        f"<td>{_inr(item.line_total_paise)}</td></tr>"
+        f"<tr><td>{html.escape(item.product_name)}</td><td>{html.escape(item.hsn_sac_code or '—')}</td>"
+        f"<td>{html.escape(item.sku or '—')}</td><td>{item.quantity} {html.escape(item.unit)}</td>"
+        f"<td>{_inr(item.unit_price_paise)}</td><td>{float(item.gst_rate or 0):g}%</td>"
+        f"<td>{_inr(item.line_total_paise)}</td><td>{_inr(item.tax_paise)}</td></tr>"
         for item in items
     )
     seller_name = html.escape(seller.business_name if seller else "Seller")
@@ -134,6 +139,21 @@ def invoice_html(db: Session, order: Order) -> str:
     seller_contact = html.escape(
         " · ".join(part for part in [seller.phone, seller.notification_email] if part) if seller else ""
     )
+    seller_gstin = html.escape(seller.gstin if seller else "")
+    gstin_line = f"<p class=\"muted\">GSTIN: {seller_gstin}</p>" if seller_gstin else ""
+    seller_state = (seller.state or "").strip().casefold() if seller else ""
+    place_of_supply = html.escape(order.shipping_state or "")
+    if order.tax_paise and seller_gstin and seller_state and seller_state == (order.shipping_state or "").strip().casefold():
+        cgst = order.tax_paise // 2
+        sgst = order.tax_paise - cgst
+        tax_lines = (
+            f"<div class=\"row\"><span>CGST</span><strong>{_inr(cgst)}</strong></div>"
+            f"<div class=\"row\"><span>SGST</span><strong>{_inr(sgst)}</strong></div>"
+        )
+    elif order.tax_paise and seller_gstin:
+        tax_lines = f"<div class=\"row\"><span>IGST</span><strong>{_inr(order.tax_paise)}</strong></div>"
+    else:
+        tax_lines = f"<div class=\"row\"><span>Tax / GST (seller entered)</span><strong>{_inr(order.tax_paise)}</strong></div>"
     website_line = (
         f"<p class=\"muted\">Website: {html.escape(website.name)} · /site/{html.escape(website.slug)}</p>"
         if website
@@ -153,6 +173,7 @@ def invoice_html(db: Session, order: Order) -> str:
         "upi": "UPI transfer",
         "manual": "Seller-configured manual payment",
         "online": "Seller-confirmed payment",
+        "razorpay": "Razorpay online payment",
         "external": "Supplier payment",
     }.get(order.payment_method, "Seller payment")
     return f"""<!doctype html>
@@ -169,12 +190,13 @@ th{{background:#f7f7f7;color:#777}}td:last-child,th:last-child{{text-align:right
 .total{{font-size:18px;font-weight:800;color:#143c6b}}.print{{margin-top:22px}}
 @media print{{body{{background:white;padding:0}}.invoice{{border:0}}.print{{display:none}}}}
 </style></head><body><div class="invoice">
-<div class="row"><div><h1>{seller_name}</h1><p class="muted">{seller_address}<br>{seller_contact}</p>{website_line}</div>
-<div style="text-align:right"><div class="muted">Invoice</div><h1>{html.escape(order.number)}</h1><div class="muted">{order.placed_at.strftime('%d %b %Y')}</div></div></div>
+<div class="row"><div><h1>{seller_name}</h1><p class="muted">{seller_address}<br>{seller_contact}</p>{gstin_line}{website_line}</div>
+<div style="text-align:right"><div class="muted">{("TAX INVOICE" if seller_gstin else "INVOICE")}</div><h1>{html.escape(order.number)}</h1><div class="muted">{order.placed_at.strftime('%d %b %Y')}</div></div></div>
 <h2>Bill to</h2><div>{html.escape(order.customer_name)}<br><span class="muted">{html.escape(order.customer_phone)} · {html.escape(order.customer_email)}<br>{html.escape(order.shipping_address)}<br>{html.escape(order.shipping_city)} {html.escape(order.shipping_state)} {html.escape(order.shipping_pincode)}</span></div>
-<table><thead><tr><th>Product</th><th>SKU</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>{rows}</tbody></table>
+<table><thead><tr><th>Product</th><th>HSN/SAC</th><th>SKU</th><th>Qty</th><th>Rate</th><th>GST %</th><th>Taxable value</th><th>GST</th></tr></thead><tbody>{rows}</tbody></table>
 <div class="box"><div class="row"><span>Subtotal</span><strong>{_inr(order.subtotal_paise)}</strong></div>
-<div class="row"><span>Shipping</span><strong>{_inr(order.shipping_paise) if order.shipping_paise else 'Seller will confirm'}</strong></div>
+{tax_lines}<div class="row muted"><span>Place of supply</span><span>{place_of_supply}</span></div>\n<div class="row muted"><span>Reverse charge</span><span>No (seller declaration)</span></div>
+<div class="row"><span>Shipping / freight</span><strong>{_inr(order.shipping_paise) if order.shipping_paise else 'Seller will confirm'}</strong></div>
 <div class="row total"><span>Total</span><span>{_inr(order.total_paise)}</span></div>
 <div class="row muted"><span>Payment</span><span>{html.escape(payment_label)} · {html.escape(order.payment_status.replace('_', ' ').title())}</span></div></div>
 {courier}
@@ -200,29 +222,63 @@ def checkout_from_handoff(db: Session, website: SellerWebsite, token: str):
     now = datetime.now(timezone.utc)
     if handoff.used_at or handoff.expires_at.replace(tzinfo=timezone.utc) < now:
         raise ValidationError("This order link has expired. Send a fresh enquiry or contact the seller.")
-    from app.models import Enquiry, EnquiryItem
+    from app.models import Enquiry
 
     enquiry = db.get(Enquiry, handoff.enquiry_id)
     if not enquiry:
         raise NotFound("This order link is not valid")
     items = []
-    for row in db.query(EnquiryItem).filter(EnquiryItem.enquiry_id == enquiry.id).all():
-        if not row.product_id:
-            continue
-        product = db.get(Product, row.product_id)
-        if not product or product.status != "active" or product.seller_id != website.seller_id:
-            continue
-        items.append(
-            {
-                "product_id": product.id,
-                "name": product.name,
-                "sku": product.sku,
-                "quantity": row.quantity,
-                "unit_price_paise": product.price_paise,
-                "image_path": _product_image(db, product.id),
-                "moq": product.moq,
-            }
-        )
+    if handoff.quotation_id:
+        quotation = db.get(Quotation, handoff.quotation_id)
+        if (
+            not quotation
+            or quotation.seller_id != website.seller_id
+            or quotation.enquiry_id != enquiry.id
+            or quotation.status not in ("sent", "accepted")
+            or (quotation.valid_until and quotation.valid_until.replace(tzinfo=timezone.utc) < now)
+        ):
+            raise ValidationError("This quotation has expired or is no longer available")
+        lines = db.query(QuotationItem).filter(QuotationItem.quotation_id == quotation.id).all()
+        if not lines:
+            raise ValidationError("This quotation has no checkout items")
+        for line in lines:
+            enquiry_item = db.get(EnquiryItem, line.enquiry_item_id) if line.enquiry_item_id else None
+            product = db.get(Product, enquiry_item.product_id) if enquiry_item and enquiry_item.product_id else None
+            if not product or product.status != "active" or product.seller_id != website.seller_id:
+                raise ValidationError("A quoted product is no longer available; issue a revised quotation")
+            if line.line_total_paise != line.quantity * line.unit_price_paise:
+                raise ValidationError("Quotation line totals are inconsistent")
+            items.append(
+                {
+                    "product_id": product.id,
+                    "name": line.description or product.name,
+                    "sku": product.sku,
+                    "quantity": line.quantity,
+                    "unit_price_paise": line.unit_price_paise,
+                    "image_path": _product_image(db, product.id),
+                    "moq": product.moq,
+                }
+            )
+        if sum(row["unit_price_paise"] * row["quantity"] for row in items) != quotation.subtotal_paise:
+            raise ValidationError("Quotation subtotal does not match its line items")
+    else:
+        for row in db.query(EnquiryItem).filter(EnquiryItem.enquiry_id == enquiry.id).all():
+            if not row.product_id:
+                continue
+            product = db.get(Product, row.product_id)
+            if not product or product.status != "active" or product.seller_id != website.seller_id:
+                continue
+            items.append(
+                {
+                    "product_id": product.id,
+                    "name": product.name,
+                    "sku": product.sku,
+                    "quantity": row.quantity,
+                    "unit_price_paise": product.price_paise,
+                    "image_path": _product_image(db, product.id),
+                    "moq": product.moq,
+                }
+            )
     return handoff, enquiry, items
 
 
@@ -269,10 +325,46 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
     if missing:
         raise ValidationError("Some products are no longer available", {"product_ids": sorted(missing)})
 
+    handoff = None
+    quotation = None
+    quoted_by_product: dict[str, dict[str, int]] = {}
+    if payload.handoff_token:
+        handoff = db.query(EnquiryHandoff).filter(EnquiryHandoff.token == payload.handoff_token).first()
+        if not handoff or handoff.seller_id != seller.id:
+            raise NotFound("This order link is not valid")
+        now = datetime.now(timezone.utc)
+        if handoff.used_at or handoff.expires_at.replace(tzinfo=timezone.utc) < now:
+            raise ValidationError("This order link has expired")
+        if handoff.quotation_id:
+            quotation = db.get(Quotation, handoff.quotation_id)
+            if (
+                not quotation
+                or quotation.seller_id != seller.id
+                or quotation.enquiry_id != handoff.enquiry_id
+                or quotation.status not in ("sent", "accepted")
+                or (quotation.valid_until and quotation.valid_until.replace(tzinfo=timezone.utc) < now)
+            ):
+                raise ValidationError("This quotation has expired or is no longer available")
+            quote_lines = db.query(QuotationItem).filter(QuotationItem.quotation_id == quotation.id).all()
+            for line in quote_lines:
+                enquiry_item = db.get(EnquiryItem, line.enquiry_item_id) if line.enquiry_item_id else None
+                product_id = enquiry_item.product_id if enquiry_item else None
+                if not product_id or product_id not in products:
+                    raise ValidationError("A quoted product is no longer available; issue a revised quotation")
+                current = quoted_by_product.setdefault(product_id, {"quantity": 0, "line_total_paise": 0})
+                current["quantity"] += line.quantity
+                current["line_total_paise"] += line.line_total_paise
+            quote_quantities = {product_id: row["quantity"] for product_id, row in quoted_by_product.items()}
+            if quote_quantities != quantities:
+                raise ValidationError("Checkout quantities must exactly match the seller quotation")
+            if sum(row["line_total_paise"] for row in quoted_by_product.values()) != quotation.subtotal_paise:
+                raise ValidationError("Quotation subtotal does not match its line items")
+
     for row in payload.items:
         product = products[row.product_id]
         if (
-            row.expected_unit_price_paise is not None
+            not quotation
+            and row.expected_unit_price_paise is not None
             and row.expected_unit_price_paise != product.price_paise
         ):
             raise ValidationError(
@@ -293,24 +385,51 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
                 {"product_id": product.id, "available": product.stock_quantity},
             )
 
-    handoff = None
-    if payload.handoff_token:
-        handoff = db.query(EnquiryHandoff).filter(EnquiryHandoff.token == payload.handoff_token).first()
-        if not handoff or handoff.seller_id != seller.id:
-            raise NotFound("This order link is not valid")
-        now = datetime.now(timezone.utc)
-        if handoff.used_at or handoff.expires_at.replace(tzinfo=timezone.utc) < now:
-            raise ValidationError("This order link has expired")
-
-    subtotal = 0
-    for product_id, quantity in quantities.items():
-        subtotal += products[product_id].price_paise * quantity
+    subtotal = (
+        quotation.subtotal_paise
+        if quotation
+        else sum(products[product_id].price_paise * quantity for product_id, quantity in quantities.items())
+    )
+    line_tax_by_product: dict[str, int] = {}
+    if quotation:
+        tax_paise = quotation.tax_paise
+        if subtotal > 0:
+            allocated = 0
+            for product_id, quote_line in quoted_by_product.items():
+                line_tax = (tax_paise * quote_line["line_total_paise"]) // subtotal
+                line_tax_by_product[product_id] = line_tax
+                allocated += line_tax
+            if line_tax_by_product:
+                first_product_id = next(iter(line_tax_by_product))
+                line_tax_by_product[first_product_id] += tax_paise - allocated
+    else:
+        for product_id, quantity in quantities.items():
+            product = products[product_id]
+            line_total = product.price_paise * quantity
+            line_tax_by_product[product_id] = int(round(line_total * float(product.gst_rate or 0) / 100))
+        tax_paise = sum(line_tax_by_product.values())
+    shipping_paise = quotation.shipping_paise if quotation else 0
 
     checkout_extensions = app_service.website_extensions(db, seller, "checkout")
     order_extensions = app_service.website_extensions(db, seller, "order")
     app_fee = app_service.checkout_fee_paise(db, seller, payload.payment_method)
     needs_verification = any(ext["kind"] == "order_verification" for ext in [*checkout_extensions, *order_extensions])
     verification_code = f"{secrets.randbelow(900000) + 100000}" if needs_verification else ""
+
+    scan_attribution = None
+    if payload.visitor_id:
+        scan_attribution = (
+            db.query(SiteVisit)
+            .filter(
+                SiteVisit.website_id == website.id,
+                SiteVisit.seller_id == seller.id,
+                SiteVisit.visitor_id == payload.visitor_id,
+                SiteVisit.event.in_(("rack_scan", "product_scan")),
+                SiteVisit.created_at >= datetime.now(timezone.utc) - timedelta(days=30),
+            )
+            .order_by(SiteVisit.created_at.desc())
+            .first()
+        )
 
     order = Order(
         number=order_number(),
@@ -319,6 +438,7 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
         website_id=website.id,
         customer_user_id=user_id,
         enquiry_id=handoff.enquiry_id if handoff else None,
+        quotation_id=quotation.id if quotation else None,
         status="pending",
         payment_status="cod_pending" if payload.payment_method == "cod" else "pending",
         payment_method=payload.payment_method,
@@ -330,9 +450,10 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
         shipping_state=payload.shipping_state.strip(),
         shipping_pincode=payload.shipping_pincode.strip(),
         subtotal_paise=subtotal,
-        shipping_paise=0,
+        tax_paise=tax_paise,
+        shipping_paise=shipping_paise,
         app_fee_paise=app_fee,
-        total_paise=subtotal + app_fee,
+        total_paise=subtotal + tax_paise + shipping_paise + app_fee,
         app_extensions={
             "applied": [{"app": ext["app_slug"], "kind": ext["kind"]} for ext in [*checkout_extensions, *order_extensions]],
             "cod_fee_paise": app_fee,
@@ -346,6 +467,9 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
             "channel": "whatsapp" if payload.extension_data.get("channel") == "whatsapp" else ("handoff" if handoff else "website"),
             "website_id": website.id,
             "campaign_id": payload.extension_data.get("campaign_id", ""),
+            "scan_source": scan_attribution.event if scan_attribution else "",
+            "rack_code": scan_attribution.path[5:] if scan_attribution and scan_attribution.event == "rack_scan" and scan_attribution.path.startswith("rack:") else "",
+            "scanned_product_id": (scan_attribution.product_id or "") if scan_attribution and scan_attribution.event == "product_scan" else "",
         },
         idempotency_key=payload.idempotency_key,
     )
@@ -362,12 +486,45 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
                 sku=product.sku,
                 unit=product.unit,
                 quantity=quantity,
-                unit_price_paise=product.price_paise,
-                line_total_paise=product.price_paise * quantity,
+                unit_price_paise=(
+                    quoted_by_product[product_id]["line_total_paise"] // quantity
+                    if quotation else product.price_paise
+                ),
+                line_total_paise=(
+                    quoted_by_product[product_id]["line_total_paise"]
+                    if quotation else product.price_paise * quantity
+                ),
+                hsn_sac_code=product.hsn_code or "",
+                gst_rate=float(product.gst_rate or 0),
+                tax_paise=line_tax_by_product.get(product_id, 0),
             )
         )
         ensure_product_identity(db, product)
         if product.track_inventory:
+            # Enforce stock availability in the database update itself. A prior
+            # read/check is not sufficient when two customers check out at once.
+            stock_update = db.execute(
+                update(Product)
+                .where(
+                    Product.id == product.id,
+                    Product.seller_id == seller.id,
+                    Product.track_inventory.is_(True),
+                    Product.stock_quantity >= quantity,
+                )
+                .values(
+                    stock_quantity=Product.stock_quantity - quantity,
+                    stock_status=case(
+                        (Product.stock_quantity - quantity <= 0, "out_of_stock"),
+                        else_=Product.stock_status,
+                    ),
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if stock_update.rowcount != 1:
+                raise ValidationError(
+                    f"Stock for {product.name} changed during checkout. Refresh and try again.",
+                    {"product_id": product.id},
+                )
             product.stock_quantity -= quantity
             if product.stock_quantity <= 0:
                 product.stock_status = "out_of_stock"

@@ -1,14 +1,17 @@
 import csv
 import io
 import re
+
+import segno
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import or_
+from fastapi import APIRouter, Depends, Query, Request, Response
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.constants import WEBSITE_RESERVED_SLUGS
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import Conflict, NotFound, ValidationError
@@ -51,6 +54,247 @@ def _slug_taken(db: Session, slug: str, exclude_id: str | None = None) -> bool:
     if exclude_id:
         query = query.filter(SellerWebsite.id != exclude_id)
     return query.first() is not None
+
+
+@router.get("/website/qr.svg", response_class=Response)
+def seller_shop_qr(
+    seller: CurrentSeller,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return a printable QR code for the seller's published MWOrigin storefront."""
+    website = _owned_website(db, seller.id)
+    if website.status != "published":
+        raise ValidationError("Publish your website before downloading its shop QR code")
+
+    request_origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed_origins = [origin.rstrip("/") for origin in settings.cors_origin_list]
+    if request_origin not in allowed_origins:
+        request_origin = next(
+            (origin for origin in allowed_origins if origin.startswith("https://")),
+            settings.creator_frontend_url.rstrip("/"),
+        )
+    target = f"{request_origin}/site/{website.slug}?source=shop_qr"
+    qr = segno.make(target, error="M")
+    output = io.BytesIO()
+    qr.save(output, kind="svg", scale=8, border=4, dark="#102a43", light="#ffffff")
+    return Response(
+        content=output.getvalue(),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="{website.slug}-shop-qr.svg"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/website/products/{product_id}/qr.svg", response_class=Response)
+def seller_product_qr(
+    product_id: str,
+    seller: CurrentSeller,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return a printable product QR that opens the seller's published storefront."""
+    website = _owned_website(db, seller.id)
+    if website.status != "published" or website.mode != "minuteway":
+        raise ValidationError("Publish your MWOrigin storefront before downloading product QR codes")
+    product = db.query(Product).filter(
+        Product.id == product_id, Product.seller_id == seller.id, Product.status == "active"
+    ).first()
+    if not product:
+        raise NotFound("Active product not found")
+    request_origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed_origins = [origin.rstrip("/") for origin in settings.cors_origin_list]
+    if request_origin not in allowed_origins:
+        request_origin = next(
+            (origin for origin in allowed_origins if origin.startswith("https://")),
+            settings.creator_frontend_url.rstrip("/"),
+        )
+    target = f"{request_origin}/site/{website.slug}?source=product_qr&product={product.id}"
+    qr = segno.make(target, error="M")
+    output = io.BytesIO()
+    qr.save(output, kind="svg", scale=8, border=4, dark="#102a43", light="#ffffff")
+    return Response(
+        content=output.getvalue(),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="{website.slug}-product-{product.id}-qr.svg"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/website/racks/{rack_code}/qr.svg", response_class=Response)
+def seller_rack_qr(
+    rack_code: str,
+    seller: CurrentSeller,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return a printable rack QR; rack codes are seller-scoped, opaque labels."""
+    website = _owned_website(db, seller.id)
+    if website.status != "published" or website.mode != "minuteway":
+        raise ValidationError("Publish your MWOrigin storefront before downloading rack QR codes")
+    rack = rack_code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,39}", rack):
+        raise ValidationError("Rack code must contain 1-40 letters, numbers, hyphens or underscores")
+    request_origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed_origins = [origin.rstrip("/") for origin in settings.cors_origin_list]
+    if request_origin not in allowed_origins:
+        request_origin = next(
+            (origin for origin in allowed_origins if origin.startswith("https://")),
+            settings.creator_frontend_url.rstrip("/"),
+        )
+    target = f"{request_origin}/site/{website.slug}?source=rack_qr&rack={rack}"
+    qr = segno.make(target, error="M")
+    output = io.BytesIO()
+    qr.save(output, kind="svg", scale=8, border=4, dark="#102a43", light="#ffffff")
+    return Response(
+        content=output.getvalue(),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="{website.slug}-rack-{rack}-qr.svg"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/website/analytics/racks")
+def seller_rack_analytics(
+    seller: CurrentSeller,
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    """Return seller-scoped rack scan counts; this is scan analytics, not attributed sales."""
+    website = _owned_website(db, seller.id)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = (
+        db.query(SiteVisit.path, func.count(SiteVisit.id), func.count(func.distinct(SiteVisit.visitor_id)))
+        .filter(
+            SiteVisit.website_id == website.id,
+            SiteVisit.seller_id == seller.id,
+            SiteVisit.event == "rack_scan",
+            SiteVisit.created_at >= cutoff,
+            SiteVisit.path.like("rack:%"),
+        )
+        .group_by(SiteVisit.path)
+        .order_by(func.count(SiteVisit.id).desc())
+        .limit(100)
+        .all()
+    )
+    return {
+        "days": days,
+        "total_scans": sum(int(row[1]) for row in rows),
+        "racks": [
+            {"rack_code": row[0][5:], "scans": int(row[1]), "unique_visitors": int(row[2])}
+            for row in rows
+        ],
+        "sales_attributed": False,
+    }
+
+
+@router.get("/website/analytics/rack-sales")
+def seller_rack_sales_analytics(
+    seller: CurrentSeller,
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    """Aggregate completed order value by the most recent matching rack QR scan."""
+    website = _owned_website(db, seller.id)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    orders = (
+        db.query(Order)
+        .filter(Order.website_id == website.id, Order.seller_id == seller.id, Order.placed_at >= cutoff)
+        .all()
+    )
+    racks = {}
+    for order in orders:
+        if order.status in ("cancelled", "returned"):
+            continue
+        attribution = order.attribution or {}
+        rack_code = attribution.get("rack_code")
+        if not rack_code:
+            continue
+        row = racks.setdefault(rack_code, {"orders": 0, "sales_paise": 0})
+        row["orders"] += 1
+        row["sales_paise"] += order.total_paise
+    return {
+        "days": days,
+        "attribution_window_days": 30,
+        "total_attributed_orders": sum(row["orders"] for row in racks.values()),
+        "total_attributed_sales_paise": sum(row["sales_paise"] for row in racks.values()),
+        "racks": [
+            {"rack_code": code, **values}
+            for code, values in sorted(racks.items(), key=lambda item: item[1]["sales_paise"], reverse=True)
+        ],
+        "attribution_basis": "latest same-visitor rack scan within 30 days before order",
+    }
+
+
+@router.get("/website/analytics/qr-sales")
+def seller_qr_sales_analytics(
+    seller: CurrentSeller,
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    """Return order-value attribution grouped by scanned rack and product QR."""
+    website = _owned_website(db, seller.id)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    orders = (
+        db.query(Order)
+        .filter(
+            Order.website_id == website.id,
+            Order.seller_id == seller.id,
+            Order.placed_at >= cutoff,
+        )
+        .all()
+    )
+    racks: dict[str, dict[str, int]] = {}
+    products: dict[str, dict[str, int]] = {}
+    attributed_order_ids: set[str] = set()
+    for order in orders:
+        if order.status in ("cancelled", "returned"):
+            continue
+        attribution = order.attribution or {}
+        rack_code = attribution.get("rack_code")
+        product_id = attribution.get("scanned_product_id")
+        if rack_code or product_id:
+            attributed_order_ids.add(order.id)
+        if rack_code:
+            row = racks.setdefault(rack_code, {"orders": 0, "order_value_paise": 0})
+            row["orders"] += 1
+            row["order_value_paise"] += order.total_paise
+        if product_id:
+            row = products.setdefault(product_id, {"orders": 0, "order_value_paise": 0})
+            row["orders"] += 1
+            row["order_value_paise"] += order.total_paise
+    product_rows = []
+    if products:
+        product_names = {
+            product.id: product.name
+            for product in db.query(Product).filter(
+                Product.id.in_(list(products)),
+                Product.seller_id == seller.id,
+            ).all()
+        }
+        product_rows = [
+            {"product_id": product_id, "product_name": product_names.get(product_id, "Deleted product"), **values}
+            for product_id, values in products.items()
+        ]
+    return {
+        "days": days,
+        "total_attributed_orders": len(attributed_order_ids),
+        "racks": [
+            {"rack_code": code, **values}
+            for code, values in sorted(racks.items(), key=lambda item: item[1]["order_value_paise"], reverse=True)
+        ],
+        "products": sorted(product_rows, key=lambda row: row["order_value_paise"], reverse=True),
+        "attribution_basis": "latest same-visitor QR scan within 30 days before order; order value is not proof of payment",
+    }
 
 
 @router.get("/website", response_model=SellerWebsiteOut | None)

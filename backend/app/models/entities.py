@@ -228,6 +228,7 @@ class ChannelConversation(Base, TimestampMixin):
     external_thread_id: Mapped[str] = mapped_column(String(200), nullable=False)
     participant_external_id: Mapped[str] = mapped_column(String(200), nullable=False)
     participant_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    assigned_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="open")
     unread_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -235,6 +236,7 @@ class ChannelConversation(Base, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("seller_id", "provider", "external_thread_id", name="uq_channel_conversation"),
         Index("ix_channel_conversations_seller_status", "seller_id", "status", "last_message_at"),
+        Index("ix_channel_conversations_assigned_status", "seller_id", "assigned_user_id", "status"),
     )
 
 
@@ -1301,6 +1303,26 @@ class SiteVisit(Base):
     )
 
 
+class SiteCart(Base, TimestampMixin):
+    __tablename__ = "site_carts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    website_id: Mapped[str] = mapped_column(
+        ForeignKey("seller_websites.id", ondelete="CASCADE"), nullable=False
+    )
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    customer_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    cart_key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    items: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("website_id", "cart_key_hash", name="uq_site_carts_website_key"),
+        Index("ix_site_carts_customer", "website_id", "customer_user_id"),
+        Index("ix_site_carts_expiry", "expires_at"),
+    )
+
+
 class Order(Base, TimestampMixin):
     __tablename__ = "orders"
 
@@ -1311,10 +1333,15 @@ class Order(Base, TimestampMixin):
     website_id: Mapped[str | None] = mapped_column(ForeignKey("seller_websites.id", ondelete="SET NULL"))
     customer_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     enquiry_id: Mapped[str | None] = mapped_column(ForeignKey("enquiries.id", ondelete="SET NULL"))
+    quotation_id: Mapped[str | None] = mapped_column(ForeignKey("quotations.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
     payment_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     payment_method: Mapped[str] = mapped_column(String(20), nullable=False, default="cod")
     payment_reference: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    provider_order_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    provider_refund_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    provider_shipment_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    provider_return_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     payment_reference_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     customer_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     customer_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
@@ -1324,6 +1351,7 @@ class Order(Base, TimestampMixin):
     shipping_state: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     shipping_pincode: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     subtotal_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tax_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     shipping_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     app_fee_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -1350,6 +1378,7 @@ class Order(Base, TimestampMixin):
         Index("ix_orders_customer", "customer_user_id", "placed_at"),
         Index("ix_orders_website", "website_id", "placed_at"),
         Index("ix_orders_idempotency", "seller_id", "idempotency_key"),
+        Index("ix_orders_quotation", "quotation_id"),
     )
 
 
@@ -1365,6 +1394,9 @@ class OrderItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     unit_price_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     line_total_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hsn_sac_code: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    gst_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    tax_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     __table_args__ = (Index("ix_order_items_order", "order_id"),)
 
@@ -1381,6 +1413,25 @@ class OrderEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     __table_args__ = (Index("ix_order_events_order", "order_id", "created_at"),)
+
+
+class CreditNote(Base):
+    __tablename__ = "credit_notes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    number: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    tax_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="issued")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_credit_notes_seller_order", "seller_id", "order_id", "created_at"),
+    )
 
 
 class OrderComplaint(Base, TimestampMixin):
@@ -1475,6 +1526,7 @@ class EnquiryHandoff(Base):
     token: Mapped[str] = mapped_column(String(48), unique=True, nullable=False)
     enquiry_id: Mapped[str] = mapped_column(ForeignKey("enquiries.id", ondelete="CASCADE"), nullable=False)
     seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    quotation_id: Mapped[str | None] = mapped_column(ForeignKey("quotations.id", ondelete="SET NULL"))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -1725,6 +1777,28 @@ class WebhookDelivery(Base):
     __table_args__ = (Index("ix_deliveries_status", "status", "created_at"),)
 
 
+class ProviderWebhookEvent(Base):
+    """Durable idempotency ledger for authenticated payment-provider callbacks."""
+
+    __tablename__ = "provider_webhook_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    provider: Mapped[str] = mapped_column(String(30), nullable=False)
+    provider_event_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="received")
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id", ondelete="SET NULL"))
+    error: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_event_id", name="uq_provider_webhook_event"),
+        Index("ix_provider_webhook_status", "provider", "status", "received_at"),
+    )
+
+
 class WhatsAppHandoff(Base):
     __tablename__ = "whatsapp_handoffs"
 
@@ -1746,6 +1820,8 @@ class WhatsAppConnection(Base, TimestampMixin):
     mode: Mapped[str] = mapped_column(String(20), nullable=False, default="click_to_chat")
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="connected")
     provider_waba_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    provider_phone_number_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    provider_access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False, default="")
     connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

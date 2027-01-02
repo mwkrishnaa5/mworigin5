@@ -278,14 +278,14 @@ The frontend test covers basket grouping by seller and subtotal calculation. The
 | Public discovery | `GET /products`, `GET /products/{id}`, `GET /sellers`, `GET /sellers/{slug}`, `GET /sellers/{slug}/products`, `GET /sellers/{slug}/catalogues`, `GET /categories`, `GET /discovery/nearby`, `GET /discovery/featured`, `GET /discovery/stats` |
 | Enquiries | `POST /enquiries`, `GET /enquiries`, `GET /enquiries/{id}`, `POST /enquiries/{id}/cancel`, `POST /enquiries/{id}/messages`, `GET /enquiries/{id}/whatsapp` |
 | Integrations API | `POST /integrations/v1/products/sync`, `POST /integrations/v1/leads`, `GET /integrations/v1/me` (all `X-API-Key`) |
-| Seller website | `GET/POST/PATCH/DELETE /seller/website`, `GET /seller/website/slug-available`, `POST /seller/website/publish`, `POST /seller/website/unpublish`, `GET /seller/website/preview` |
+| Seller website | `GET/POST/PATCH/DELETE /seller/website`, `GET /seller/website/qr.svg`, `GET /seller/website/slug-available`, `POST /seller/website/publish`, `POST /seller/website/unpublish`, `GET /seller/website/preview` |
 | Public website | `GET /public/sites/{slug}`, `POST /public/sites/{slug}/orders`, `GET /public/orders/{token}` |
-| Seller commerce | `GET/PATCH /seller/inventory`, `GET /seller/inventory/movements`, `GET /seller/orders`, `PATCH /seller/orders/{id}` |
+| Seller commerce | `GET/PATCH /seller/inventory`, `GET /seller/inventory/movements`, `GET /seller/orders`, `PATCH /seller/orders/{id}`, `POST /seller/orders/{id}/payment-link` |
 | Customer orders | `GET /account/orders` |
 | Saved | `GET/POST/DELETE /account/saved/products`, `GET/POST/DELETE /account/saved/sellers` |
 | Reports | `POST /reports` |
 | Seller | `POST/GET/PATCH /seller/profile`, product CRUD, variants, images, catalogues, analytics, notifications |
-| Seller enquiries | `GET /seller/enquiries`, `GET /seller/enquiries/{id}`, `POST /seller/enquiries/{id}/status`, `POST /seller/enquiries/{id}/quote`, `POST /seller/enquiries/{id}/messages` |
+| Seller enquiries | `GET /seller/enquiries`, `GET /seller/enquiries/{id}`, `POST /seller/enquiries/{id}/status`, `POST /seller/enquiries/{id}/quote`, `POST /seller/enquiries/{id}/messages`, `POST /seller/enquiries/{id}/checkout-link` |
 | Seller trust | `GET/POST /seller/verification`, integrations, API keys, webhooks, WhatsApp connection, integration leads, app install/uninstall |
 | Developer | `POST /developer/enable`, `GET/POST/PATCH /developer/apps`, submit, OAuth clients, installations |
 | Admin | `GET /admin/stats`, users, sellers, plans/sponsorship, verifications, reports, products moderation, categories, enquiries, integrations, apps review, audit logs |
@@ -355,7 +355,7 @@ Frontend environment variables:
 - Integration API keys are stored as SHA-256 hashes, shown once, and scoped to one seller. `X-API-Key` requests are exempt from browser CSRF because they carry no ambient cookie auth.
 - Product sync and lead ingestion are idempotent by `(seller, external_id)`.
 - Verification is manual and audit-logged.
-- This build deliberately does **not** store payment credentials, card data or bank details. Online gateway collection is not wired; sellers confirm payment manually.
+- This build deliberately does **not** store payment credentials, card data or bank details. Seller-configured UPI intent links can open PhonePe/other UPI apps, but the buyer submits a transaction reference and the seller independently reconciles and confirms payment. No signed payment-provider webhook or automatic payment capture is wired.
 
 ---
 
@@ -363,7 +363,7 @@ Frontend environment variables:
 
 This build focuses on the discovery, enquiry, seller, trust, admin and developer-marketplace foundations. The following are intentionally out of scope for this iteration:
 
-- Live gateway payment capture (Razorpay/UPI), escrow, payouts or automated refunds. COD and manual payment confirmation work.
+- Live gateway payment capture (Razorpay/PhonePe merchant API), signed payment webhooks, escrow, payouts or automated refunds. Direct seller UPI intent links and seller-reconciled payment confirmation work; COD/manual confirmation also work.
 - Automated courier allocation. Courier name, tracking number and URL are recorded manually.
 - Full OAuth authorization-code exchange endpoints for third-party apps (client registration is present; token exchange is the next step).
 - Live WhatsApp Cloud API message sending. Click-to-chat handoff works today; Cloud API mode records credentials/readiness but does not send messages.

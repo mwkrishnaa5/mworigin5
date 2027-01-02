@@ -1,5 +1,6 @@
 import math
-from datetime import timedelta
+import secrets
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import or_
@@ -9,12 +10,13 @@ from app.core.db import get_db
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ValidationError
 from app.core.utils import paginate, utcnow
-from app.models import Enquiry, EnquiryItem, EnquiryMessage, Quotation, QuotationItem, Seller, User
+from app.models import Enquiry, EnquiryHandoff, EnquiryItem, EnquiryMessage, Product, Quotation, QuotationItem, Seller, SellerWebsite, User
 from app.schemas.models import (
     EnquiryDetailOut,
     EnquiryOut,
     EnquiryStatusIn,
     EnquiryMessageOut,
+    HandoffOut,
     MessageIn,
     Page,
     QuoteCreateIn,
@@ -326,3 +328,135 @@ def customer_whatsapp(enquiry_id: str, seller: CurrentSeller, db: Session = Depe
     )
     db.commit()
     return {"url": build_whatsapp_link(enquiry.contact_phone, text)}
+
+
+@router.post(
+    "/enquiries/{enquiry_id}/quotations/{quotation_id}/checkout-link",
+    response_model=HandoffOut,
+)
+def create_quotation_checkout_link(
+    enquiry_id: str,
+    quotation_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    """Create a short-lived checkout link bound to the exact seller quotation."""
+    enquiry = _owned_enquiry(db, seller, enquiry_id)
+    quotation = db.get(Quotation, quotation_id)
+    if not quotation or quotation.seller_id != seller.id or quotation.enquiry_id != enquiry.id:
+        raise NotFound("Quotation not found")
+    if quotation.status not in ("sent", "accepted"):
+        raise ValidationError("Only an active quotation can be checked out")
+    if quotation.valid_until and quotation.valid_until.replace(tzinfo=timezone.utc) <= utcnow():
+        raise ValidationError("This quotation has expired; issue a revised quotation")
+    lines = db.query(QuotationItem).filter(QuotationItem.quotation_id == quotation.id).all()
+    if not lines:
+        raise ValidationError("Quotation has no checkout items")
+    for line in lines:
+        enquiry_item = db.get(EnquiryItem, line.enquiry_item_id) if line.enquiry_item_id else None
+        product = db.get(Product, enquiry_item.product_id) if enquiry_item and enquiry_item.product_id else None
+        if not product or product.seller_id != seller.id or product.status != "active":
+            raise ValidationError("Every quoted line must map to an active seller product")
+        if line.quantity <= 0 or line.unit_price_paise < 0 or line.line_total_paise != line.quantity * line.unit_price_paise:
+            raise ValidationError("Quotation line pricing is invalid")
+    if sum(line.line_total_paise for line in lines) != quotation.subtotal_paise:
+        raise ValidationError("Quotation subtotal does not match its line items")
+
+    website = (
+        db.query(SellerWebsite)
+        .filter(SellerWebsite.seller_id == seller.id, SellerWebsite.status == "published")
+        .first()
+    )
+    if not website or website.mode != "minuteway" or not website.accept_orders:
+        raise ValidationError("Publish an MWOrigin storefront with orders enabled before sending a quotation checkout link")
+
+    token = secrets.token_urlsafe(24)
+    expires_at = min(utcnow() + timedelta(hours=24), quotation.valid_until.replace(tzinfo=timezone.utc)) if quotation.valid_until else utcnow() + timedelta(hours=24)
+    db.add(
+        EnquiryHandoff(
+            token=token,
+            enquiry_id=enquiry.id,
+            seller_id=seller.id,
+            quotation_id=quotation.id,
+            expires_at=expires_at,
+        )
+    )
+    record_event(
+        db,
+        enquiry,
+        "quotation_checkout_link_created",
+        actor=user,
+        actor_role="seller",
+        note="Seller created a checkout link bound to the exact quotation totals.",
+        meta={"quotation_id": quotation.id, "expires_at": expires_at.isoformat()},
+    )
+    audit.record(
+        db,
+        user,
+        "quotation.checkout_link_created",
+        "quotation",
+        quotation.id,
+        {"enquiry_id": enquiry.id, "website_id": website.id},
+    )
+    db.commit()
+    return HandoffOut(token=token, url=f"/site/{website.slug}/checkout?handoff={token}", expires_at=expires_at)
+
+
+@router.post("/enquiries/{enquiry_id}/checkout-link", response_model=HandoffOut)
+def create_seller_checkout_link(
+    enquiry_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    """Create a short-lived seller-initiated checkout handoff for an existing enquiry."""
+    enquiry = _owned_enquiry(db, seller, enquiry_id)
+    if enquiry.status in ("cancelled", "closed", "spam", "converted_externally"):
+        raise ValidationError("This enquiry is closed and cannot be converted to checkout")
+
+    website = (
+        db.query(SellerWebsite)
+        .filter(SellerWebsite.seller_id == seller.id, SellerWebsite.status == "published")
+        .first()
+    )
+    if not website:
+        raise ValidationError("Publish your MWOrigin website before sending a checkout link")
+    if website.mode == "minuteway" and not website.accept_orders:
+        raise ValidationError("Enable website orders before sending a checkout link")
+
+    token = secrets.token_urlsafe(24)
+    expires_at = utcnow() + timedelta(hours=24)
+    db.add(
+        EnquiryHandoff(
+            token=token,
+            enquiry_id=enquiry.id,
+            seller_id=seller.id,
+            expires_at=expires_at,
+        )
+    )
+    if website.mode == "external" and website.external_url:
+        separator = "&" if "?" in website.external_url else "?"
+        url = f"{website.external_url}{separator}mw_handoff={token}&mw_source=mworigin"
+    else:
+        url = f"/site/{website.slug}/checkout?handoff={token}"
+
+    record_event(
+        db,
+        enquiry,
+        "checkout_link_created",
+        actor=user,
+        actor_role="seller",
+        note="Seller created a one-time checkout handoff link.",
+        meta={"website_id": website.id, "expires_at": expires_at.isoformat()},
+    )
+    audit.record(
+        db,
+        user,
+        "enquiry.checkout_link_created",
+        "enquiry",
+        enquiry.id,
+        {"website_id": website.id},
+    )
+    db.commit()
+    return HandoffOut(token=token, url=url, expires_at=expires_at)

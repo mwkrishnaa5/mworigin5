@@ -1,10 +1,16 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ErrorNote, PageLoader, StatusBadge } from '../../components/ui'
-import { api } from '../../lib/api'
+import { api, API_BASE_URL } from '../../lib/api'
 import { formatDate, formatINR, titleCase } from '../../lib/format'
 import type { OrderComplaint, OrderTrust, PublicOrder, Warranty } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void }
+  }
+}
 
 const STEPS = ['pending', 'confirmed', 'packed', 'shipped', 'delivered']
 
@@ -21,6 +27,8 @@ export default function SiteOrderTracking() {
   const [paymentReference, setPaymentReference] = useState('')
   const [paymentBusy, setPaymentBusy] = useState(false)
   const [paymentError, setPaymentError] = useState('')
+  const [razorpayBusy, setRazorpayBusy] = useState(false)
+  const [razorpayMessage, setRazorpayMessage] = useState('')
   const [complaintCategory, setComplaintCategory] = useState<OrderComplaint['category']>('damaged')
   const [complaintDescription, setComplaintDescription] = useState('')
   const [complaintFiles, setComplaintFiles] = useState<File[]>([])
@@ -49,6 +57,53 @@ export default function SiteOrderTracking() {
       setWarrantyError(err instanceof Error ? err.message : 'Could not register warranty')
     } finally {
       setWarrantyBusy(false)
+    }
+  }
+
+  async function startRazorpayCheckout() {
+    setRazorpayBusy(true)
+    setPaymentError('')
+    setRazorpayMessage('')
+    try {
+      const checkout = await api.post<{
+        key_id: string
+        provider_order_id: string
+        amount: number
+        currency: string
+        order_number: string
+      }>(`/public/orders/${token}/razorpay-order`)
+      if (!window.Razorpay) {
+        await new Promise<void>((resolve, reject) => {
+          const script = document.createElement('script')
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+          script.async = true
+          script.onload = () => resolve()
+          script.onerror = () => reject(new Error('Razorpay Checkout could not be loaded'))
+          document.head.appendChild(script)
+        })
+      }
+      if (!window.Razorpay) throw new Error('Razorpay Checkout is unavailable')
+      const modal = new window.Razorpay({
+        key: checkout.key_id,
+        amount: checkout.amount,
+        currency: checkout.currency,
+        name: 'MWOrigin seller checkout',
+        description: `Order ${checkout.order_number}`,
+        order_id: checkout.provider_order_id,
+        prefill: { name: data?.order.customer_name, email: data?.order.customer_email, contact: data?.order.customer_phone },
+        notes: { mworigin_order_number: checkout.order_number },
+        theme: { color: '#143c6b' },
+        handler: () => {
+          setRazorpayMessage('Payment submitted. MWOrigin will update this order after Razorpay confirms the capture through its secure webhook.')
+          void reloadOrder()
+        },
+        modal: { ondismiss: () => setRazorpayBusy(false) },
+      })
+      modal.open()
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : 'Could not start Razorpay checkout')
+    } finally {
+      setRazorpayBusy(false)
     }
   }
 
@@ -120,6 +175,7 @@ export default function SiteOrderTracking() {
       am: (order.total_paise / 100).toFixed(2),
       cu: 'INR',
       tn: order.number,
+      tr: order.number,
     }).toString()}`
     : ''
 
@@ -384,7 +440,7 @@ export default function SiteOrderTracking() {
             <div className="row-between"><span>Method</span><strong>{titleCase(order.payment_method)}</strong></div>
             <div className="row-between"><span>Status</span><strong>{titleCase(order.payment_status)}</strong></div>
             {order.payment_method === 'upi' && paymentUri && !['paid', 'refunded'].includes(order.payment_status) ? (
-              <a className="btn btn-primary btn-block mt-2" href={paymentUri}>Pay with UPI app</a>
+              <a className="btn btn-primary btn-block mt-2" href={paymentUri}>Pay with PhonePe / any UPI app</a>
             ) : null}
             {order.payment_method === 'manual' && website?.manual_payment_instructions ? (
               <div className="disclaimer mt-2">{website.manual_payment_instructions}</div>
@@ -401,6 +457,16 @@ export default function SiteOrderTracking() {
                   Payment is handled directly with the seller. Your order remains unpaid until the seller reconciles and confirms it; Mworigin does not collect or verify payments.
                   {order.payment_status === 'verification_pending' ? ' Your transaction reference is awaiting seller review.' : ''}
                 </div>
+                {!['paid', 'refunded'].includes(order.payment_status) ? (
+                  <div className="stack mt-2">
+                    <button type="button" className="btn btn-primary" disabled={razorpayBusy || order.payment_status === 'refund_pending'} onClick={() => void startRazorpayCheckout()}>
+                      {razorpayBusy ? 'Opening secure checkout…' : 'Pay securely with Razorpay'}
+                    </button>
+                    {razorpayMessage ? <p className="small">{razorpayMessage}</p> : null}
+                    <p className="small muted">Payment is confirmed only after the authenticated Razorpay server callback. Do not pay again if your bank or Razorpay shows a completed payment; refresh this page first.</p>
+                  </div>
+                ) : null}
+                {order.payment_method !== 'razorpay' ? (
                 <form className="stack mt-2" onSubmit={(event) => void submitPaymentReference(event)}>
                   <label className="small">UPI / payment transaction reference
                     <input
@@ -417,14 +483,19 @@ export default function SiteOrderTracking() {
                     {paymentBusy ? 'Submitting…' : order.payment_reference ? 'Update payment reference' : 'Submit payment reference'}
                   </button>
                 </form>
+                ) : null}
               </>
             )}
           </div>
           <div className="card">
             <h3 style={{ fontSize: '1rem' }}>Invoice and support</h3>
-            <a className="btn btn-ghost btn-block" href={`/api/v1/public/orders/${order.public_token}/invoice`} target="_blank" rel="noreferrer">View invoice</a>
+            {order.payment_status === 'paid' ? (
+              <a className="btn btn-ghost btn-block" href={`${API_BASE_URL}/public/orders/${order.public_token}/invoice`} target="_blank" rel="noreferrer">View paid invoice</a>
+            ) : (
+              <p className="small muted">Your invoice becomes available here after the seller confirms receipt of payment.</p>
+            )}
             <a className="link small" style={{ display: 'block', marginTop: 8 }} href="/contact">Need help? Contact Mworigin support →</a>
-            <p className="small muted" style={{ marginTop: 8 }}>The invoice shows the seller, items, payment status and courier. Print it or save it as PDF.</p>
+            <p className="small muted" style={{ marginTop: 8 }}>Your order tracking stays available on this page. UPI payments are reconciled by the seller; submitting a transaction reference is not itself payment verification.</p>
           </div>
         </aside>
       </div>

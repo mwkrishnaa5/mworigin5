@@ -206,3 +206,75 @@ def test_public_site_reviews_checkout_and_safety(client):
         },
     )
     assert bad_order.status_code == 422
+
+
+def test_published_shop_exposes_printable_qr_code(client):
+    _, headers, product = make_seller(client, "QR Shop")
+    created = create_website(client, headers, slug="qr-shop")
+    assert created.status_code == 201, created.text
+
+    draft_qr = client.get("/api/v1/seller/website/qr.svg", headers=headers)
+    assert draft_qr.status_code == 422
+
+    published = client.post("/api/v1/seller/website/publish", headers=headers)
+    assert published.status_code == 200, published.text
+
+    qr = client.get("/api/v1/seller/website/qr.svg", headers=headers)
+    assert qr.status_code == 200, qr.text
+    assert "image/svg+xml" in qr.headers["content-type"]
+    assert "<svg" in qr.text
+
+    product_qr = client.get(f"/api/v1/seller/website/products/{product['id']}/qr.svg", headers=headers)
+    assert product_qr.status_code == 200, product_qr.text
+    assert "image/svg+xml" in product_qr.headers["content-type"]
+    assert "<svg" in product_qr.text
+
+    rack_qr = client.get("/api/v1/seller/website/racks/A-12/qr.svg", headers=headers)
+    assert rack_qr.status_code == 200, rack_qr.text
+    assert "<svg" in rack_qr.text
+
+    invalid_rack = client.get("/api/v1/seller/website/racks/A%20B/qr.svg", headers=headers)
+    assert invalid_rack.status_code in (404, 422)
+
+    foreign_product_qr = client.get(
+        f"/api/v1/seller/website/products/not-owned/qr.svg", headers=headers
+    )
+    assert foreign_product_qr.status_code == 404
+
+
+def test_rack_and_product_scan_events_feed_seller_analytics(client):
+    _, headers, product = make_seller(client, "Rack Scan Shop")
+    created = create_website(client, headers, slug="rack-scan-shop")
+    assert created.status_code == 201, created.text
+    published = client.post("/api/v1/seller/website/publish", headers=headers)
+    assert published.status_code == 200, published.text
+
+    rack_visit = client.post(
+        "/api/v1/public/sites/rack-scan-shop/visits",
+        json={
+            "visitor_id": "visitor-rack-0001",
+            "event": "rack_scan",
+            "path": "rack:A-12",
+        },
+        headers=headers,
+    )
+    assert rack_visit.status_code == 202, rack_visit.text
+
+    product_visit = client.post(
+        "/api/v1/public/sites/rack-scan-shop/visits",
+        json={
+            "visitor_id": "visitor-product-0001",
+            "event": "product_scan",
+            "path": "/site/rack-scan-shop?source=product_qr",
+            "product_id": product["id"],
+        },
+        headers=headers,
+    )
+    assert product_visit.status_code == 202, product_visit.text
+
+    analytics = client.get("/api/v1/seller/website/analytics/racks?days=30", headers=headers)
+    assert analytics.status_code == 200, analytics.text
+    body = analytics.json()
+    assert body["total_scans"] == 1
+    assert body["racks"] == [{"rack_code": "A-12", "scans": 1, "unique_visitors": 1}]
+    assert body["sales_attributed"] is False
