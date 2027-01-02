@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.deps import CurrentUser, OptionalUser
 from app.core.errors import Forbidden, NotFound, ValidationError
 from app.core.utils import paginate
-from app.models import Order, OrderComplaint, OrderEvent, Product, ProductImage, ProviderWebhookEvent, Quotation, SellerWebsite, SiteCart
+from app.models import ChannelConversation, ChannelMessage, CrmCustomer, Order, OrderComplaint, OrderEvent, Product, ProductImage, ProviderWebhookEvent, Quotation, SellerWebsite, SiteCart, WhatsAppConnection
 from app.schemas.models import (
     HandoffItemOut,
     OrderComplaintOut,
@@ -402,20 +402,103 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
                         )
                     )
                 stored += 1
+            metadata = value.get("metadata", {}) if isinstance(value, dict) else {}
+            phone_number_id = str(metadata.get("phone_number_id", ""))[:80] if isinstance(metadata, dict) else ""
+            connection = db.query(WhatsAppConnection).filter(
+                WhatsAppConnection.provider_phone_number_id == phone_number_id,
+                WhatsAppConnection.mode == "cloud_api",
+                WhatsAppConnection.status == "configured",
+            ).first() if phone_number_id else None
+            contacts = value.get("contacts", []) if isinstance(value, dict) else []
+            contact_map = {
+                str(row.get("wa_id", "")): str((row.get("profile") or {}).get("name", ""))
+                for row in contacts if isinstance(row, dict)
+            }
             for message in value.get("messages", []) if isinstance(value, dict) else []:
-                message_id = str(message.get("id", ""))[:120]
-                if not message_id:
+                message_id = str(message.get("id", ""))[:200]
+                wa_id = str(message.get("from", ""))[:20]
+                if not message_id or not wa_id or not connection:
                     continue
-                event_key = f"inbound:{message_id}"[:160]
-                db.add(
-                    ProviderWebhookEvent(
-                        provider="whatsapp",
-                        provider_event_id=event_key,
-                        event_type="message.inbound",
-                        payload={"message_id": message_id, "type": str(message.get("type", ""))[:30]},
-                        status="received",
+                if db.query(ChannelMessage.id).filter(ChannelMessage.provider_message_id == message_id).first():
+                    continue
+                body = ""
+                message_type = str(message.get("type", ""))
+                if message_type == "text":
+                    body = str((message.get("text") or {}).get("body", ""))[:4096]
+                elif message_type == "button":
+                    body = str((message.get("button") or {}).get("text", ""))[:4096]
+                elif message_type == "interactive":
+                    interactive = message.get("interactive") or {}
+                    selected = interactive.get("button_reply") or interactive.get("list_reply") or {}
+                    body = str(selected.get("title") or selected.get("id") or "[Interactive reply]")[:4096]
+                else:
+                    body = f"[{message_type or 'unsupported'} message]"
+                customer = db.query(CrmCustomer).filter(
+                    CrmCustomer.seller_id == connection.seller_id,
+                    CrmCustomer.phone == wa_id,
+                    CrmCustomer.merged_into_id.is_(None),
+                ).first()
+                if not customer:
+                    customer = CrmCustomer(
+                        seller_id=connection.seller_id,
+                        name=contact_map.get(wa_id, "")[:120],
+                        phone=wa_id,
+                        channel="whatsapp",
+                        lead_status="new",
                     )
-                )
+                    db.add(customer)
+                    db.flush()
+                conversation = db.query(ChannelConversation).filter(
+                    ChannelConversation.seller_id == connection.seller_id,
+                    ChannelConversation.provider == "whatsapp",
+                    ChannelConversation.external_thread_id == f"wa:{wa_id}",
+                ).first()
+                if not conversation:
+                    conversation = ChannelConversation(
+                        seller_id=connection.seller_id,
+                        customer_id=customer.id,
+                        provider="whatsapp",
+                        external_thread_id=f"wa:{wa_id}",
+                        participant_external_id=wa_id,
+                        participant_name=contact_map.get(wa_id, "")[:100],
+                        status="open",
+                        unread_count=0,
+                    )
+                    db.add(conversation)
+                    db.flush()
+                else:
+                    conversation.customer_id = customer.id
+                    if contact_map.get(wa_id):
+                        conversation.participant_name = contact_map[wa_id][:100]
+                timestamp = message.get("timestamp")
+                try:
+                    message_time = datetime.fromtimestamp(int(timestamp), timezone.utc) if timestamp else datetime.now(timezone.utc)
+                except (TypeError, ValueError, OverflowError):
+                    message_time = datetime.now(timezone.utc)
+                db.add(ChannelMessage(
+                    conversation_id=conversation.id,
+                    provider_message_id=message_id,
+                    direction="inbound",
+                    sender_external_id=wa_id,
+                    recipient_external_id=phone_number_id,
+                    body=body,
+                    media=[],
+                    status="received",
+                    raw_event={"type": message_type},
+                    provider_timestamp=message_time,
+                ))
+                conversation.unread_count += 1
+                conversation.last_message_at = message_time
+                event_key = f"inbound:{message_id}"[:160]
+                db.add(ProviderWebhookEvent(
+                    provider="whatsapp",
+                    provider_event_id=event_key,
+                    event_type="message.inbound",
+                    payload={"message_id": message_id, "seller_id": connection.seller_id,
+                             "conversation_id": conversation.id, "type": message_type},
+                    status="processed",
+                    processed_at=datetime.now(timezone.utc),
+                ))
                 stored += 1
     try:
         db.commit()
