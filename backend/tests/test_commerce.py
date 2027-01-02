@@ -1009,3 +1009,48 @@ def test_razorpay_webhook_rejects_wrong_signature(client, monkeypatch):
     )
     assert response.status_code == 403
 
+
+
+def test_razorpay_refund_marks_order_refunded_only_after_provider_accepts(client, monkeypatch):
+    from app.core.config import settings
+    from app.api.v1 import seller_commerce
+    from app.models import Order
+    from app.core.db import SessionLocal
+
+    _seller_user, seller_headers, product = setup_shop(client, slug="refund-shop")
+    placed = client.post(
+        "/api/v1/public/sites/refund-shop/orders",
+        json=order_payload(product["id"], quantity=1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+    settings.razorpay_key_id = "rzp_test_key"
+    settings.razorpay_key_secret = "rzp_test_secret"
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"id": "rfnd_provider_1", "amount": order["total_paise"]}
+
+    monkeypatch.setattr(seller_commerce.httpx, "post", lambda *args, **kwargs: FakeResponse())
+    with SessionLocal() as db:
+        row = db.get(Order, order["id"])
+        row.payment_method = "razorpay"
+        row.payment_status = "paid"
+        row.payment_reference = "pay_provider_1"
+        db.commit()
+
+    refunded = client.post(
+        f"/api/v1/seller/orders/{order['id']}/refund",
+        headers=seller_headers,
+    )
+    assert refunded.status_code == 200, refunded.text
+    assert refunded.json()["status"] == "refunded"
+    duplicate = client.post(
+        f"/api/v1/seller/orders/{order['id']}/refund",
+        headers=seller_headers,
+    )
+    assert duplicate.status_code == 422
