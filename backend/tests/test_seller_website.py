@@ -209,7 +209,7 @@ def test_public_site_reviews_checkout_and_safety(client):
 
 
 def test_published_shop_exposes_printable_qr_code(client):
-    _, headers, _ = make_seller(client, "QR Shop")
+    _, headers, product = make_seller(client, "QR Shop")
     created = create_website(client, headers, slug="qr-shop")
     assert created.status_code == 201, created.text
 
