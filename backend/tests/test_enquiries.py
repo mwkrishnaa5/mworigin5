@@ -399,3 +399,48 @@ def test_seller_inbox_hides_enquiries_created_by_seller_accounts(client, db):
     assert inbox.status_code == 200
     assert all(item["number"] != "MW-BAD-SELLER-1" for item in inbox.json()["items"])
     assert client.get(f"/api/v1/seller/enquiries/{bad.id}", headers=headers).status_code == 404
+
+
+def test_seller_crm_customer_timeline_is_tenant_scoped(client):
+    (_, seller_headers, product, _), (other_seller, other_headers, other_product) = setup_market(client)
+    customer = register(client, email="crm-timeline-buyer@example.com", name="Timeline Buyer")
+    customer_headers = auth_headers(customer["id"], "customer")
+    created = client.post(
+        "/api/v1/enquiries",
+        json={
+            "items": [{"product_id": product["id"], "quantity": 4}],
+            "message": "Please quote four units.",
+            "contact_name": "Timeline Buyer",
+            "contact_email": "crm-timeline-buyer@example.com",
+            "contact_phone": "9777777777",
+            "idempotency_key": "crm-timeline-0001",
+        },
+        headers=customer_headers,
+    )
+    assert created.status_code == 201, created.text
+    enquiry = created.json()["enquiries"][0]
+    quote = client.post(
+        f"/api/v1/seller/enquiries/{enquiry['id']}/quote",
+        json={"message": "Confirmed quote", "tax_paise": 1200, "shipping_paise": 500},
+        headers=seller_headers,
+    )
+    assert quote.status_code == 201, quote.text
+
+    customers = client.get("/api/v1/seller/crm/customers", headers=seller_headers)
+    assert customers.status_code == 200, customers.text
+    crm_customer = next(row for row in customers.json() if row["email"] == "crm-timeline-buyer@example.com")
+    timeline = client.get(
+        f"/api/v1/seller/crm/customers/{crm_customer['id']}/timeline",
+        headers=seller_headers,
+    )
+    assert timeline.status_code == 200, timeline.text
+    body = timeline.json()
+    assert {row["type"] for row in body["items"]} >= {"enquiry", "quotation"}
+    assert any(row["amount_paise"] == quote.json()["total_paise"] for row in body["items"] if row["type"] == "quotation")
+
+    # A different seller cannot read another seller's customer timeline.
+    denied = client.get(
+        f"/api/v1/seller/crm/customers/{crm_customer['id']}/timeline",
+        headers=other_headers,
+    )
+    assert denied.status_code == 404
