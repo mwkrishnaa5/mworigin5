@@ -2,6 +2,7 @@ import html
 import secrets
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import case, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import Forbidden, NotFound, ValidationError
@@ -463,6 +464,30 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
         )
         ensure_product_identity(db, product)
         if product.track_inventory:
+            # Enforce stock availability in the database update itself. A prior
+            # read/check is not sufficient when two customers check out at once.
+            stock_update = db.execute(
+                update(Product)
+                .where(
+                    Product.id == product.id,
+                    Product.seller_id == seller.id,
+                    Product.track_inventory.is_(True),
+                    Product.stock_quantity >= quantity,
+                )
+                .values(
+                    stock_quantity=Product.stock_quantity - quantity,
+                    stock_status=case(
+                        (Product.stock_quantity - quantity <= 0, "out_of_stock"),
+                        else_=Product.stock_status,
+                    ),
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if stock_update.rowcount != 1:
+                raise ValidationError(
+                    f"Stock for {product.name} changed during checkout. Refresh and try again.",
+                    {"product_id": product.id},
+                )
             product.stock_quantity -= quantity
             if product.stock_quantity <= 0:
                 product.stock_status = "out_of_stock"
