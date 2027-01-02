@@ -34,8 +34,10 @@ This change extends the existing seller website, enquiry, order, UPI and trackin
 - Seller-scoped rack QR endpoint: `GET /api/v1/seller/website/racks/{rack_code}/qr.svg`.
 - Storefront QR visits are recorded as `rack_scan` or `product_scan` events, with a seller-owned product check for product scans.
 - Seller rack scan report: `GET /api/v1/seller/website/analytics/racks?days=30`; it reports scans and unique visitors for the seller's own published website.
-- Seller Website now exposes rack QR download and rack scan counts.
-- Scan counts are not sales attribution. A rack scan is not evidence that an order came from that rack; checkout/order attribution must be captured and validated separately. Product QR links currently identify the product in the URL and record the scan; automatic product-detail deep-opening still needs storefront UI work.
+- Seller Website exposes rack QR download, scan counts, and QR-attributed order value by rack and product.
+- Checkout records the latest matching rack/product scan for the same visitor when the scan occurred within the preceding 30 days. This is an attribution heuristic, not proof of causality; shared devices, visitor-ID resets and multiple scans can affect attribution.
+- Seller endpoint: `GET /api/v1/seller/website/analytics/qr-sales?days=30`. It reports attributed order counts and order value grouped by rack/product. Cancelled and returned orders are excluded. Order value is not proof of payment or recognised revenue.
+- Product QR links identify the product and record scans; product deep-link display and product scan-to-sale analytics are now included in the seller QR analytics response.
 
 ## Important boundaries — do not overstate readiness
 
@@ -44,12 +46,12 @@ This change extends the existing seller website, enquiry, order, UPI and trackin
 - The current shop cart uses browser local storage. It survives navigation and browser restarts on the same device/browser, but is not yet a server-synced cross-device cart.
 - Seller-generated enquiry checkout links use the current published catalogue prices. They do not yet bind a custom quotation's line-price, tax and freight snapshots into the checkout. If a negotiated quote differs from catalogue pricing, the seller must not send this link as a final-price checkout until that quote-pricing integration is completed.
 - Existing courier name, AWB/tracking number and tracking URL are seller-entered. Automatic courier booking and carrier webhooks still require carrier integrations and credentials.
-- Shop QR is implemented. Rack-level and product-level QR identities, geofenced 100m experiences and in-store scan-to-sale reconciliation remain future work.
+- Shop, rack and product QR identities and scan-to-order attribution are implemented in this branch. Geofenced 100m experiences are not implemented. Attribution is not payment verification.
 - The QR endpoint selects the request origin only when it matches configured CORS origins; otherwise it uses the configured HTTPS frontend origin. Confirm the production CORS list contains the canonical MWOrigin domain before printing stickers.
 
 ## Verification status
 
-GitHub Actions CI run **#34** on head `525ac41f98721db19b15680bc67fdc3c33a6fe7d` passed:
+Earlier GitHub Actions CI run **#34** on head `525ac41f98721db19b15680bc67fdc3c33a6fe7d` passed:
 
 - Backend: **144 passed**, one Starlette/httpx deprecation warning.
 - SQLite migration upgrade, `alembic check`, downgrade to `bizverify002`, and re-upgrade: passed.
@@ -61,9 +63,19 @@ CI validates code and migration compatibility, not live provider credentials, pr
 ## Required follow-up for full production automation
 
 1. Implement quotation snapshot checkout (line price, tax, shipping, expiry and accepted quote identity).
-2. Decide and implement server-side customer cart sync across devices, if required.
-3. Integrate an authorized payment provider / merchant setup with signed webhook verification and settlement model before claiming automatic PhonePe payment verification.
-4. Integrate WhatsApp Cloud API with opt-in/template rules if automatic messages are required.
-5. Integrate courier APIs/webhooks and test tracking event authenticity.
-6. Add rack/product QR, store-radius privacy/permission handling, and scan-to-sale attribution.
-7. Run full CI and browser acceptance tests against a staging deployment before production rollout.
+2. Implement server-side customer cart sync across devices, with guest-cart ownership/merge rules and authenticated account isolation.
+3. Integrate an authorized payment provider / merchant setup with signed webhook verification, replay protection, idempotency and settlement reconciliation before claiming automatic payment verification.
+4. Integrate WhatsApp Cloud API with opt-in/template rules, delivery status and failure handling if automatic messages are required.
+5. Integrate courier APIs/webhooks and test tracking event authenticity, shipment creation, cancellation and return flows.
+6. Add geofenced 100m experiences only with explicit location permission and privacy/retention controls.
+7. Complete CRM customer/order timeline and browser acceptance coverage.
+8. Run full CI and browser acceptance tests against a staging deployment before production rollout.
+
+
+## Latest QR attribution follow-up — 2027-01-02
+
+- Added same-visitor QR scan attribution to order records in `backend/app/services/commerce.py`.
+- Added seller QR order analytics grouped by rack and product in `backend/app/api/v1/seller_website.py`.
+- Added regression tests for rack and product scan → order attribution and analytics in `backend/tests/test_commerce.py`.
+- Added rack/product attributed order-value tables to Seller → Website in `frontend/src/pages/seller/Website.tsx`.
+- The commits after the earlier CI #34 result have not yet returned a verifiable GitHub Actions run. Treat these changes as CI-pending until the latest head SHA has green checks.
