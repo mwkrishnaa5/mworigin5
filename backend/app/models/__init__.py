@@ -67,6 +67,7 @@ from app.models.entities import (
     SellerAppProfile,
     SellerWebsite,
     SiteReview,
+    SiteCart,
     SiteVisit,
     TrustRecord,
     User,
