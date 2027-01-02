@@ -464,6 +464,9 @@ export interface EnquiryItem {
   unit_price_paise: number
   moq: number
   line_total_paise: number
+  hsn_sac_code?: string
+  gst_rate?: number
+  tax_paise?: number
 }
 
 export interface QuotationItem {
@@ -1107,8 +1110,8 @@ export interface Order {
   customer_user_id: string | null
   enquiry_id: string | null
   status: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled' | 'returned'
-  payment_status: 'pending' | 'paid' | 'cod_pending' | 'verification_pending' | 'refunded' | 'failed'
-  payment_method: 'cod' | 'upi' | 'manual' | 'online' | 'external'
+  payment_status: 'pending' | 'paid' | 'cod_pending' | 'verification_pending' | 'refunded' | 'refund_pending' | 'failed'
+  payment_method: 'cod' | 'upi' | 'manual' | 'online' | 'external' | 'razorpay'
   payment_reference: string
   payment_reference_submitted_at: string | null
   customer_name: string
