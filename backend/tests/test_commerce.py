@@ -849,3 +849,70 @@ def test_server_cart_persists_guest_and_merges_into_customer_account(client):
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["items"][0]["quantity"] == 5
+
+
+def test_quotation_checkout_locks_line_price_tax_and_freight(client):
+    _, seller_headers, product = setup_shop(client, stock=20)
+    buyer = register(client, email="quote-checkout-buyer@example.com", name="Quote Checkout Buyer")
+    buyer_headers = auth_headers(buyer["id"], "customer")
+    created = client.post(
+        "/api/v1/enquiries",
+        json={
+            "items": [{"product_id": product["id"], "quantity": 2}],
+            "message": "Please quote two units.",
+            "contact_name": "Quote Checkout Buyer",
+            "contact_email": "quote-checkout-buyer@example.com",
+            "contact_phone": "9666666666",
+            "idempotency_key": "quote-checkout-0001",
+        },
+        headers=buyer_headers,
+    )
+    assert created.status_code == 201, created.text
+    enquiry = created.json()["enquiries"][0]
+    enquiry_item = enquiry["items"][0]
+    custom_unit_price = product["price_paise"] - 2500
+    quote = client.post(
+        f"/api/v1/seller/enquiries/{enquiry['id']}/quote",
+        json={
+            "message": "Fixed negotiated price",
+            "tax_paise": 2400,
+            "shipping_paise": 900,
+            "valid_days": 7,
+            "items": [{
+                "enquiry_item_id": enquiry_item["id"],
+                "description": "Negotiated product price",
+                "quantity": 2,
+                "unit_price_paise": custom_unit_price,
+            }],
+        },
+        headers=seller_headers,
+    )
+    assert quote.status_code == 201, quote.text
+    quotation = quote.json()
+    link = client.post(
+        f"/api/v1/seller/enquiries/{enquiry['id']}/quotations/{quotation['id']}/checkout-link",
+        headers=seller_headers,
+    )
+    assert link.status_code == 200, link.text
+    checkout = client.get(
+        f"/api/v1/public/sites/shop-orders/checkout?handoff={link.json()['token']}",
+    )
+    assert checkout.status_code == 200, checkout.text
+    assert checkout.json()["items"][0]["unit_price_paise"] == custom_unit_price
+
+    payload = order_payload(product["id"], quantity=2, handoff_token=link.json()["token"])
+    payload["items"][0]["expected_unit_price_paise"] = custom_unit_price
+    payload["customer_email"] = "quote-checkout-buyer@example.com"
+    placed = client.post(
+        "/api/v1/public/sites/shop-orders/orders",
+        json=payload,
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+    assert order["quotation_id"] == quotation["id"]
+    assert order["subtotal_paise"] == custom_unit_price * 2
+    assert order["tax_paise"] == 2400
+    assert order["shipping_paise"] == 900
+    assert order["total_paise"] == custom_unit_price * 2 + 2400 + 900
+    assert order["items"][0]["unit_price_paise"] == custom_unit_price
