@@ -16,6 +16,8 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.add_column("orders", sa.Column("provider_order_id", sa.String(length=120), nullable=False, server_default=""))
+    op.add_column("whatsapp_connections", sa.Column("provider_phone_number_id", sa.String(length=80), nullable=False, server_default=""))
+    op.add_column("whatsapp_connections", sa.Column("provider_access_token_encrypted", sa.Text(), nullable=False, server_default=""))
     op.add_column("orders", sa.Column("provider_shipment_id", sa.String(length=120), nullable=False, server_default=""))
     op.add_column("orders", sa.Column("provider_return_id", sa.String(length=120), nullable=False, server_default=""))
     op.create_table(
@@ -41,6 +43,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("whatsapp_connections", "provider_access_token_encrypted")
+    op.drop_column("whatsapp_connections", "provider_phone_number_id")
     op.drop_column("orders", "provider_return_id")
     op.drop_column("orders", "provider_shipment_id")
     op.drop_column("orders", "provider_order_id")
