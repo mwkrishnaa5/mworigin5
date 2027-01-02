@@ -741,7 +741,7 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     if order.payment_status in ("refunded", "refund_pending"):
         record.status = "rejected"
         record.error = "Refund-pending or refunded order cannot be marked paid by a late callback"
-    elif order.payment_status != "paid":
+    elif order.payment_status not in ("paid", "refund_pending", "refunded"):
         order.payment_status = "paid"
         order.payment_reference = str(payment.get("id", ""))[:120]
         db.add(OrderEvent(
