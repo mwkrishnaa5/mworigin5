@@ -1,4 +1,5 @@
 import csv
+import html
 import io
 import httpx
 import math
@@ -13,7 +14,7 @@ from app.core.config import settings
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ServiceUnavailable, ValidationError
 from app.core.utils import paginate, utcnow
-from app.models import InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product, SellerWebsite
+from app.models import CreditNote, InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product, SellerWebsite
 from app.schemas.models import (
     InventoryAdjustIn,
     InventoryMovementOut,
@@ -488,6 +489,107 @@ def create_shiprocket_return(
     audit.record(db, user, "order.shiprocket_return_requested", "order", order.id, {"return_id": return_id})
     db.commit()
     return {"return_id": return_id, "status": "requested"}
+
+
+@router.post("/orders/{order_id}/credit-notes", status_code=201)
+def issue_credit_note(
+    order_id: str,
+    payload: dict,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    order = db.query(Order).filter(
+        Order.id == order_id, Order.seller_id == seller.id
+    ).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
+    if order.payment_status not in ("paid", "refunded"):
+        raise ValidationError("A credit note can be issued only against a paid invoice")
+    reason = str(payload.get("reason", "")).strip()
+    amount = payload.get("amount_paise")
+    tax = payload.get("tax_paise", 0)
+    if not reason or len(reason) > 500:
+        raise ValidationError("Credit note reason is required and must be at most 500 characters")
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+        raise ValidationError("Credit note amount must be a positive integer in paise")
+    if not isinstance(tax, int) or isinstance(tax, bool) or tax < 0 or tax > amount:
+        raise ValidationError("Credit note GST amount must be between zero and the credit amount")
+    issued = db.query(CreditNote).filter(
+        CreditNote.seller_id == seller.id, CreditNote.order_id == order.id,
+        CreditNote.status == "issued",
+    ).all()
+    already_credited = sum(row.amount_paise for row in issued)
+    if already_credited + amount > order.total_paise:
+        raise ValidationError("Credit notes cannot exceed the original invoice total")
+    number = f"CN-{order.number}-{len(issued) + 1:03d}"
+    note = CreditNote(
+        number=number, seller_id=seller.id, order_id=order.id,
+        created_by_user_id=user.id, reason=reason,
+        amount_paise=amount, tax_paise=tax, status="issued",
+    )
+    db.add(note)
+    db.add(OrderEvent(
+        order_id=order.id, event_type="invoice.credit_note_issued", actor_role="seller",
+        note=f"Credit note {number} issued against invoice {order.number}.",
+        meta={"credit_note_number": number, "amount_paise": amount, "tax_paise": tax},
+    ))
+    audit.record(db, user, "order.credit_note_issued", "order", order.id,
+                 {"credit_note_number": number, "amount_paise": amount, "tax_paise": tax})
+    db.commit()
+    db.refresh(note)
+    return {
+        "id": note.id, "number": note.number, "order_id": note.order_id,
+        "reason": note.reason, "amount_paise": note.amount_paise,
+        "tax_paise": note.tax_paise, "status": note.status, "created_at": note.created_at,
+        "invoice_url": f"/api/v1/seller/credit-notes/{note.id}/invoice",
+    }
+
+
+@router.get("/orders/{order_id}/credit-notes")
+def list_credit_notes(
+    order_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    rows = db.query(CreditNote).filter(
+        CreditNote.seller_id == seller.id, CreditNote.order_id == order.id
+    ).order_by(CreditNote.created_at.desc()).all()
+    return [{
+        "id": row.id, "number": row.number, "reason": row.reason,
+        "amount_paise": row.amount_paise, "tax_paise": row.tax_paise,
+        "status": row.status, "created_at": row.created_at,
+        "invoice_url": f"/api/v1/seller/credit-notes/{row.id}/invoice",
+    } for row in rows]
+
+
+@router.get("/credit-notes/{credit_note_id}/invoice", response_class=Response)
+def credit_note_document(
+    credit_note_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+):
+    note = db.query(CreditNote).filter(
+        CreditNote.id == credit_note_id, CreditNote.seller_id == seller.id
+    ).first()
+    if not note:
+        raise NotFound("Credit note not found")
+    order = _owned_order(db, seller.id, note.order_id)
+    seller_name = html.escape(seller.business_name)
+    content = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Credit Note {html.escape(note.number)}</title>
+    <style>body{{font:14px Arial,sans-serif;max-width:760px;margin:40px auto;color:#222}}.muted{{color:#666}}</style>
+    <h1>Credit Note</h1><h2>{html.escape(note.number)}</h2>
+    <p>Supplier: {seller_name} · GSTIN: {html.escape(seller.gstin or 'Not provided')}</p>
+    <p>Original invoice: {html.escape(order.number)} · Date: {order.placed_at.strftime('%d %b %Y')}</p>
+    <p>Customer: {html.escape(order.customer_name)} · Place of supply: {html.escape(order.shipping_state)}</p>
+    <p>Reason: {html.escape(note.reason)}</p>
+    <h2>Credit amount: ₹{note.amount_paise / 100:,.2f}</h2>
+    <p>Included GST credit: ₹{note.tax_paise / 100:,.2f}</p>
+    <p class="muted">This seller-issued credit note references the original invoice. The seller remains responsible for statutory GST reporting and any required portal filing.</p>
+    </html>"""
+    return Response(content=content, media_type="text/html",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/orders/{order_id}/delhivery/book")
