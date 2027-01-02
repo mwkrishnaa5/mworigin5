@@ -64,3 +64,45 @@ def test_shiprocket_requires_credentials(monkeypatch):
         assert False, "expected provider configuration failure"
     except ServiceUnavailable:
         pass
+
+
+def test_delhivery_booking_and_tracking_adapter(monkeypatch):
+    from app.services import delhivery
+
+    monkeypatch.setattr(settings, "delhivery_api_token", "delhivery-test-token")
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response({"packages": [{"waybill": "DLV123456"}]})
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response({"ShipmentData": [{"Shipment": {"Status": {"Status": "In Transit"}}}]})
+
+    monkeypatch.setattr(delhivery.httpx, "post", fake_post)
+    monkeypatch.setattr(delhivery.httpx, "get", fake_get)
+    booked = delhivery.create_shipment(
+        {
+            "number": "MWO-DEL-1", "customer_name": "Buyer",
+            "address": "12 Market Road", "city": "Hyderabad",
+            "state": "Telangana", "pincode": "500001", "phone": "9999999999",
+            "payment_method": "cod", "total_rupees": 500,
+        },
+        [{"name": "Test item", "units": 1}],
+        "Primary",
+    )
+    assert booked["waybill"] == "DLV123456"
+    assert calls[0][1]["headers"]["Authorization"] == "Token delhivery-test-token"
+    tracked = delhivery.track_shipment("DLV123456")
+    assert tracked["status"] == "In Transit"
