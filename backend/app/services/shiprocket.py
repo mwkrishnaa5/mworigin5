@@ -17,9 +17,10 @@ def _credentials(db: Session | None = None, seller_id: str | None = None) -> tup
         connection = db.query(IntegrationConnection).filter(
             IntegrationConnection.seller_id == seller_id,
             IntegrationConnection.provider == "shiprocket",
-            IntegrationConnection.status == "configured",
         ).first()
         if connection:
+            if connection.status != "configured":
+                raise ServiceUnavailable("This seller Shiprocket account is disconnected")
             encrypted = str((connection.config or {}).get("credentials_encrypted", ""))
             if not encrypted or not settings.business_data_encryption_key:
                 raise ServiceUnavailable("Seller Shiprocket credentials cannot be decrypted")
