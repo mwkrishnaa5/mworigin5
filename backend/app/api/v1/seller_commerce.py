@@ -296,6 +296,180 @@ def refund_razorpay_order(
     return {"status": "refunded", "refund_id": refund_id, "amount_paise": order.total_paise}
 
 
+def _shiprocket_order_payload(order: Order) -> tuple[dict, list[dict]]:
+    items = [
+        {
+            "name": row.product_name,
+            "sku": row.sku or row.product_id,
+            "units": row.quantity,
+            "selling_price": round(row.line_total_paise / 100, 2),
+        }
+        for row in order.items
+    ]
+    return (
+        {
+            "number": order.number,
+            "order_date": order.placed_at.isoformat(),
+            "customer_name": order.customer_name,
+            "address": order.shipping_address,
+            "city": order.shipping_city,
+            "state": order.shipping_state,
+            "pincode": order.shipping_pincode,
+            "email": order.customer_email,
+            "phone": order.customer_phone,
+            "payment_status": order.payment_status,
+            "subtotal_rupees": round(order.total_paise / 100, 2),
+        },
+        items,
+    )
+
+
+@router.post("/orders/{order_id}/shiprocket/book")
+def book_shiprocket_shipment(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    if order.status in ("cancelled", "returned", "delivered"):
+        raise ValidationError("This order cannot be booked for shipment")
+    if order.provider_shipment_id and order.tracking_number:
+        return {
+            "shipment_id": order.provider_shipment_id,
+            "awb": order.tracking_number,
+            "courier": order.courier,
+            "tracking_url": order.tracking_url,
+        }
+    from app.services import shiprocket
+
+    order_data, item_data = _shiprocket_order_payload(order)
+    if not order.provider_shipment_id:
+        created = shiprocket.create_shipment(order_data, item_data)
+        shipment_id = (created.get("shipment_id") or (created.get("data") or {}).get("shipment_id"))
+        if not shipment_id:
+            raise ServiceUnavailable("Shiprocket did not return a shipment ID")
+        order.provider_shipment_id = str(shipment_id)
+        db.add(
+            OrderEvent(
+                order_id=order.id,
+                event_type="shipment.provider_created",
+                actor_role="seller",
+                note="Shiprocket shipment created; awaiting AWB assignment.",
+                meta={"provider": "shiprocket", "shipment_id": str(shipment_id)},
+            )
+        )
+        db.commit()
+    assigned = shiprocket.assign_awb(int(order.provider_shipment_id))
+    data = assigned.get("response") or assigned.get("data") or assigned
+    awb = str(data.get("awb_code") or data.get("awb") or "")
+    if not awb:
+        raise ServiceUnavailable("Shiprocket has not assigned an AWB yet; retry the booking action")
+    order.tracking_number = awb
+    order.courier = str(data.get("courier_name") or "Shiprocket")[:80]
+    order.tracking_url = str(data.get("tracking_url") or "")[:400]
+    order.status = "shipped"
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="order.shipped",
+            actor_role="seller",
+            note="Shiprocket AWB assigned and shipment marked shipped.",
+            meta={"provider": "shiprocket", "awb": awb, "courier": order.courier},
+        )
+    )
+    record_order_status(
+        db, order, "shipment.shipped", "verified",
+        "Shiprocket returned an AWB for this shipment.",
+        {"provider": "shiprocket", "awb": awb}, user.id,
+    )
+    audit.record(db, user, "order.shiprocket_booked", "order", order.id, {"awb": awb})
+    db.commit()
+    return {
+        "shipment_id": order.provider_shipment_id,
+        "awb": order.tracking_number,
+        "courier": order.courier,
+        "tracking_url": order.tracking_url,
+    }
+
+
+@router.post("/orders/{order_id}/shiprocket/refresh-tracking")
+def refresh_shiprocket_tracking(
+    order_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    if not order.tracking_number:
+        raise ValidationError("This order has no Shiprocket AWB to track")
+    from app.services import shiprocket
+
+    result = shiprocket.track_awb(order.tracking_number)
+    tracking = result.get("tracking_data") or result.get("data") or result
+    shipment_track = tracking.get("shipment_track") or []
+    current = shipment_track[0] if shipment_track else {}
+    status_text = str(
+        tracking.get("shipment_status") or current.get("current_status") or ""
+    ).lower()
+    mapped = "delivered" if "deliver" in status_text else (
+        "shipped" if any(term in status_text for term in ("transit", "out for", "picked", "manifest")) else ""
+    )
+    if mapped and order.status != mapped and order.status not in ("cancelled", "returned"):
+        order.status = mapped
+        if mapped == "delivered":
+            order.delivered_at = datetime.now(timezone.utc)
+        db.add(
+            OrderEvent(
+                order_id=order.id,
+                event_type=f"shipment.{mapped}",
+                actor_role="system",
+                note=f"Shiprocket tracking update: {status_text[:180]}",
+                meta={"provider": "shiprocket", "awb": order.tracking_number},
+            )
+        )
+        record_order_status(
+            db, order, f"shipment.{mapped}", "verified",
+            f"Shiprocket tracking status: {status_text[:180]}",
+            {"provider": "shiprocket", "awb": order.tracking_number}, None,
+        )
+        db.commit()
+    return {"awb": order.tracking_number, "provider_status": status_text, "order_status": order.status}
+
+
+@router.post("/orders/{order_id}/shiprocket/return")
+def create_shiprocket_return(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    if order.status not in ("shipped", "delivered"):
+        raise ValidationError("A return pickup can only be requested for a shipped or delivered order")
+    if order.provider_return_id:
+        return {"return_id": order.provider_return_id, "status": "already_requested"}
+    from app.services import shiprocket
+
+    order_data, item_data = _shiprocket_order_payload(order)
+    result = shiprocket.create_return(order_data, item_data)
+    return_id = str(result.get("order_id") or result.get("shipment_id") or (result.get("data") or {}).get("order_id") or "")
+    if not return_id:
+        raise ServiceUnavailable("Shiprocket did not return a return-shipment reference")
+    order.provider_return_id = return_id
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="shipment.return_requested",
+            actor_role="seller",
+            note="Return pickup requested through Shiprocket.",
+            meta={"provider": "shiprocket", "return_id": return_id},
+        )
+    )
+    audit.record(db, user, "order.shiprocket_return_requested", "order", order.id, {"return_id": return_id})
+    db.commit()
+    return {"return_id": return_id, "status": "requested"}
+
+
 @router.post("/orders/{order_id}/package-photos", response_model=OrderOut)
 def upload_package_photo(
     order_id: str,
