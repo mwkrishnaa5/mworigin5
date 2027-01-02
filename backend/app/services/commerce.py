@@ -389,7 +389,24 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
         if quotation
         else sum(products[product_id].price_paise * quantity for product_id, quantity in quantities.items())
     )
-    tax_paise = quotation.tax_paise if quotation else 0
+    line_tax_by_product: dict[str, int] = {}
+    if quotation:
+        tax_paise = quotation.tax_paise
+        if subtotal > 0:
+            allocated = 0
+            for product_id, quote_line in quoted_by_product.items():
+                line_tax = (tax_paise * quote_line["line_total_paise"]) // subtotal
+                line_tax_by_product[product_id] = line_tax
+                allocated += line_tax
+            if line_tax_by_product:
+                first_product_id = next(iter(line_tax_by_product))
+                line_tax_by_product[first_product_id] += tax_paise - allocated
+    else:
+        for product_id, quantity in quantities.items():
+            product = products[product_id]
+            line_total = product.price_paise * quantity
+            line_tax_by_product[product_id] = int(round(line_total * float(product.gst_rate or 0) / 100))
+        tax_paise = sum(line_tax_by_product.values())
     shipping_paise = quotation.shipping_paise if quotation else 0
 
     checkout_extensions = app_service.website_extensions(db, seller, "checkout")
@@ -476,6 +493,9 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
                     quoted_by_product[product_id]["line_total_paise"]
                     if quotation else product.price_paise * quantity
                 ),
+                hsn_sac_code=product.hsn_code or "",
+                gst_rate=float(product.gst_rate or 0),
+                tax_paise=line_tax_by_product.get(product_id, 0),
             )
         )
         ensure_product_identity(db, product)
