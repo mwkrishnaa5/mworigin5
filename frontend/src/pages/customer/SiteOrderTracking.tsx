@@ -466,6 +466,7 @@ export default function SiteOrderTracking() {
                     <p className="small muted">Payment is confirmed only after the authenticated Razorpay server callback. Do not pay again if your bank or Razorpay shows a completed payment; refresh this page first.</p>
                   </div>
                 ) : null}
+                {order.payment_method !== 'razorpay' ? (
                 <form className="stack mt-2" onSubmit={(event) => void submitPaymentReference(event)}>
                   <label className="small">UPI / payment transaction reference
                     <input
@@ -482,6 +483,7 @@ export default function SiteOrderTracking() {
                     {paymentBusy ? 'Submitting…' : order.payment_reference ? 'Update payment reference' : 'Submit payment reference'}
                   </button>
                 </form>
+                ) : null}
               </>
             )}
           </div>
