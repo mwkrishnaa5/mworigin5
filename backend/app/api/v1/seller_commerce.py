@@ -490,6 +490,94 @@ def create_shiprocket_return(
     return {"return_id": return_id, "status": "requested"}
 
 
+@router.post("/orders/{order_id}/delhivery/book")
+def book_delhivery_shipment(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+    pickup_location: str = "Primary",
+):
+    order = db.query(Order).filter(
+        Order.id == order_id, Order.seller_id == seller.id
+    ).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
+    if order.status in ("cancelled", "returned", "delivered"):
+        raise ValidationError("This order cannot be booked for shipment")
+    if order.payment_method != "cod" and order.payment_status != "paid":
+        raise ValidationError("Confirm prepaid payment before booking the shipment")
+    if order.tracking_number:
+        if order.courier != "Delhivery":
+            raise ValidationError("A shipment is already booked with another courier")
+        return {"waybill": order.tracking_number, "tracking_url": order.tracking_url}
+    from app.services import delhivery
+
+    rows = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
+    order_data = {
+        "number": order.number, "customer_name": order.customer_name,
+        "address": order.shipping_address, "city": order.shipping_city,
+        "state": order.shipping_state, "pincode": order.shipping_pincode,
+        "phone": order.customer_phone, "payment_method": order.payment_method,
+        "total_rupees": round(order.total_paise / 100, 2),
+        "weight_kg": 0.5,
+    }
+    item_data = [{"name": row.product_name, "units": row.quantity} for row in rows]
+    created = delhivery.create_shipment(order_data, item_data, pickup_location)
+    order.provider_shipment_id = str(created["shipment_id"])
+    order.tracking_number = str(created["waybill"])
+    order.courier = "Delhivery"
+    order.tracking_url = str(created["tracking_url"])[:400]
+    order.status = "shipped"
+    order.shipped_at = datetime.now(timezone.utc)
+    db.add(OrderEvent(
+        order_id=order.id, event_type="order.shipped", actor_role="seller",
+        note="Delhivery returned a waybill and accepted the shipment booking.",
+        meta={"provider": "delhivery", "waybill": order.tracking_number},
+    ))
+    record_order_status(
+        db, order, "shipment.shipped", "verified",
+        "Delhivery returned an authenticated booking response.",
+        {"provider": "delhivery", "waybill": order.tracking_number}, user.id,
+    )
+    audit.record(db, user, "order.delhivery_booked", "order", order.id, {"waybill": order.tracking_number})
+    db.commit()
+    return {"waybill": order.tracking_number, "tracking_url": order.tracking_url}
+
+
+@router.post("/orders/{order_id}/delhivery/refresh-tracking")
+def refresh_delhivery_tracking(
+    order_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+):
+    order = db.query(Order).filter(
+        Order.id == order_id, Order.seller_id == seller.id
+    ).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
+    if order.courier != "Delhivery" or not order.tracking_number:
+        raise ValidationError("This order has no Delhivery waybill")
+    from app.services import delhivery
+
+    result = delhivery.track_shipment(order.tracking_number)
+    status_text = result["status"].lower()
+    mapped = "delivered" if "deliver" in status_text else (
+        "shipped" if any(word in status_text for word in ("transit", "dispatch", "pickup", "manifest")) else ""
+    )
+    if mapped and order.status != mapped and order.status not in ("cancelled", "returned"):
+        order.status = mapped
+        if mapped == "delivered":
+            order.delivered_at = datetime.now(timezone.utc)
+        db.add(OrderEvent(
+            order_id=order.id, event_type=f"shipment.{mapped}", actor_role="system",
+            note=f"Delhivery tracking update: {result['status'][:180]}",
+            meta={"provider": "delhivery", "waybill": order.tracking_number},
+        ))
+        db.commit()
+    return {"waybill": order.tracking_number, "provider_status": result["status"], "order_status": order.status}
+
+
 @router.post("/orders/{order_id}/whatsapp/send-template")
 def send_order_whatsapp_template(
     order_id: str,
