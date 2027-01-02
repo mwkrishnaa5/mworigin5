@@ -46,7 +46,6 @@ class Settings(BaseSettings):
     s3_region: str = "ap-south-1"
     s3_access_key: str = ""
     s3_secret_key: str = ""
-    storage_diagnostic_token: str = ""
 
     smtp_host: str = ""
     smtp_port: int = 587
