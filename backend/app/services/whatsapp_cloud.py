@@ -83,14 +83,14 @@ def send_template(
 def send_text(db: Session, seller_id: str, recipient: str, message: str) -> dict:
     """Send a free-form reply; Meta enforces its 24-hour customer-service window."""
     phone_number_id, token = _credentials(db, seller_id)
-    digits = re.sub(r"\\D", "", recipient)
+    digits = re.sub(r"\D", "", recipient)
     text = message.strip()
     if not 8 <= len(digits) <= 15:
         raise ValidationError("Customer phone number is invalid")
     if not text or len(text) > 4096:
         raise ValidationError("WhatsApp reply must contain 1–4096 characters")
     version = settings.whatsapp_graph_version.strip()
-    if not re.fullmatch(r"v\\d+\\.\\d+", version):
+    if not re.fullmatch(r"v\d+\.\d+", version):
         raise ServiceUnavailable("WhatsApp Graph API version is invalid")
     try:
         response = httpx.post(
