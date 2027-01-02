@@ -255,12 +255,15 @@ def seller_qr_sales_analytics(
     )
     racks: dict[str, dict[str, int]] = {}
     products: dict[str, dict[str, int]] = {}
+    attributed_order_ids: set[str] = set()
     for order in orders:
         if order.status in ("cancelled", "returned"):
             continue
         attribution = order.attribution or {}
         rack_code = attribution.get("rack_code")
         product_id = attribution.get("scanned_product_id")
+        if rack_code or product_id:
+            attributed_order_ids.add(order.id)
         if rack_code:
             row = racks.setdefault(rack_code, {"orders": 0, "order_value_paise": 0})
             row["orders"] += 1
@@ -284,7 +287,7 @@ def seller_qr_sales_analytics(
         ]
     return {
         "days": days,
-        "total_attributed_orders": sum(row["orders"] for row in racks.values()) + sum(row["orders"] for row in products.values()),
+        "total_attributed_orders": len(attributed_order_ids),
         "racks": [
             {"rack_code": code, **values}
             for code, values in sorted(racks.items(), key=lambda item: item[1]["order_value_paise"], reverse=True)
