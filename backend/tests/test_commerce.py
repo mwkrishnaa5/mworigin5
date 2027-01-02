@@ -734,3 +734,31 @@ def test_end_to_end_seller_checkout_payment_invoice_and_delivery_complaint(clien
     )
     assert resolved.status_code == 200, resolved.text
     assert resolved.json()["complaints"][0]["status"] == "resolved"
+
+
+def test_order_records_recent_rack_qr_attribution(client):
+    _, seller_headers, product = setup_shop(client, stock=10)
+    visitor_id = "visitor-rack-order-0001"
+    scan = client.post(
+        "/api/v1/public/sites/shop-orders/visits",
+        json={
+            "visitor_id": visitor_id,
+            "event": "rack_scan",
+            "path": "rack:A-12",
+        },
+        headers=csrf_headers(client),
+    )
+    assert scan.status_code == 202, scan.text
+
+    payload = order_payload(product["id"], quantity=2)
+    payload["visitor_id"] = visitor_id
+    placed = client.post(
+        "/api/v1/public/sites/shop-orders/orders",
+        json=payload,
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    attribution = placed.json()["order"]["attribution"]
+    assert attribution["scan_source"] == "rack_scan"
+    assert attribution["rack_code"] == "A-12"
+    assert attribution["scanned_product_id"] == ""
