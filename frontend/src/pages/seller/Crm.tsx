@@ -32,6 +32,22 @@ export function SellerCrm() {
     username: string
     status: string
   }>('/seller/crm/instagram/connection')
+  const whatsappConversations = useApi<{
+    items: {
+      id: string
+      participant_external_id: string
+      participant_name: string
+      unread_count: number
+      status: string
+      assigned_user_id: string | null
+      last_message_at: string | null
+      messages: { id: string; direction: string; body: string; status: string; created_at: string }[]
+    }[]
+  }>('/seller/crm/conversations?status=all')
+  const [whatsappActive, setWhatsappActive] = useState('')
+  const [whatsappReply, setWhatsappReply] = useState('')
+  const [whatsappBusy, setWhatsappBusy] = useState(false)
+  const [whatsappError, setWhatsappError] = useState('')
   const instagramConversations = useApi<{
     id: string
     participant_name: string
@@ -58,6 +74,45 @@ export function SellerCrm() {
     username: '',
     access_token: '',
   })
+
+  async function sendWhatsAppReply(event: React.FormEvent) {
+    event.preventDefault()
+    if (!whatsappActive || !whatsappReply.trim()) return
+    setWhatsappBusy(true)
+    setWhatsappError('')
+    try {
+      await api.post(`/seller/crm/conversations/${whatsappActive}/reply`, { message: whatsappReply })
+      setWhatsappReply('')
+      await whatsappConversations.reload()
+    } catch (reason) {
+      setWhatsappError(reason instanceof Error ? reason.message : 'Could not send WhatsApp reply')
+    } finally {
+      setWhatsappBusy(false)
+    }
+  }
+
+  async function assignWhatsAppConversation(conversationId: string) {
+    setWhatsappBusy(true)
+    setWhatsappError('')
+    try {
+      await api.post(`/seller/crm/conversations/${conversationId}/assign`, { assigned_user_id: null })
+      await whatsappConversations.reload()
+    } catch (reason) {
+      setWhatsappError(reason instanceof Error ? reason.message : 'Could not update conversation assignment')
+    } finally {
+      setWhatsappBusy(false)
+    }
+  }
+
+  async function openWhatsAppConversation(conversationId: string) {
+    setWhatsappActive(conversationId)
+    try {
+      await api.post(`/seller/crm/conversations/${conversationId}/read`)
+      await whatsappConversations.reload()
+    } catch (reason) {
+      setWhatsappError(reason instanceof Error ? reason.message : 'Could not mark conversation read')
+    }
+  }
 
   async function saveInstagramConnection(event: React.FormEvent) {
     event.preventDefault()
@@ -165,6 +220,52 @@ export function SellerCrm() {
           })()}
         </div>
       ) : null}
+      <div className="card mb-2">
+        <div className="row-between">
+          <h2>WhatsApp Cloud Inbox</h2>
+          <span className="small muted">{whatsappConversations.data?.items.length ?? 0} conversations</span>
+        </div>
+        <p className="small muted">Inbound customer messages, seller assignment and replies. Free-form replies depend on Meta’s 24-hour customer-service window; outside it, send an approved template.</p>
+        <ErrorNote message={whatsappError} />
+        {whatsappConversations.loading ? <PageLoader /> : whatsappConversations.data?.items.length ? (
+          <div className="grid-2">
+            <div className="stack">
+              {whatsappConversations.data.items.map((conversation) => (
+                <button type="button" className={`studio-choice ${whatsappActive === conversation.id ? 'selected' : ''}`} key={conversation.id} onClick={() => void openWhatsAppConversation(conversation.id)}>
+                  <strong>{conversation.participant_name || conversation.participant_external_id}</strong>
+                  <span>{conversation.unread_count} unread · {conversation.last_message_at ? formatDate(conversation.last_message_at) : 'No message time'}</span>
+                </button>
+              ))}
+            </div>
+            <div className="stack">
+              {(() => {
+                const conversation = whatsappConversations.data?.items.find((row) => row.id === whatsappActive)
+                if (!conversation) return <EmptyState title="Select a WhatsApp conversation" />
+                return (
+                  <>
+                    <div className="row-between">
+                      <strong>{conversation.participant_name || conversation.participant_external_id}</strong>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={whatsappBusy} onClick={() => void assignWhatsAppConversation(conversation.id)}>Assign to me</button>
+                    </div>
+                    <div className="chat">
+                      {conversation.messages.map((message) => (
+                        <div className={`chat-bubble ${message.direction === 'outbound' ? 'mine' : ''}`} key={message.id}>
+                          <div>{message.body || '[attachment]'}</div>
+                          <div className="chat-meta">{message.direction} · {message.status} · {formatDate(message.created_at)}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <form className="row" onSubmit={sendWhatsAppReply}>
+                      <input className="grow" value={whatsappReply} onChange={(event) => setWhatsappReply(event.target.value)} placeholder="Reply to this WhatsApp customer" />
+                      <button className="btn btn-primary" disabled={whatsappBusy || !whatsappReply.trim()}>{whatsappBusy ? 'Sending…' : 'Send reply'}</button>
+                    </form>
+                  </>
+                )
+              })()}
+            </div>
+          </div>
+        ) : <EmptyState title="No WhatsApp conversations yet" />}
+      </div>
       <ErrorNote message={instagramError} />
       <ErrorNote message={enquiries.error} />
       {enquiries.loading ? <PageLoader /> : filtered.length ? (
@@ -187,7 +288,6 @@ export function SellerCrm() {
           </table>
         </div>
       ) : <EmptyState title="No enquiries match this view" />}
-      <div className="alert alert-info mt-2">WhatsApp, Instagram and Facebook conversations require their provider webhook and messaging APIs.</div>
     </div>
   )
 }
