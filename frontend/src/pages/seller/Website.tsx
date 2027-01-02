@@ -114,6 +114,8 @@ export default function SellerWebsitePage() {
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState('')
   const [slugState, setSlugState] = useState('')
+  const [rackCode, setRackCode] = useState('A-01')
+  const { data: rackAnalytics, reload: reloadRackAnalytics } = useApi<{ total_scans: number; racks: { rack_code: string; scans: number; unique_visitors: number }[]; sales_attributed: boolean }>(website?.status === 'published' ? '/seller/website/analytics/racks?days=30' : null)
 
   useEffect(() => {
     setForm(formFrom(website, seller?.business_name, seller?.phone, seller?.notification_email))
@@ -261,6 +263,46 @@ export default function SellerWebsitePage() {
               style={{ background: 'white', padding: 8, border: '1px solid var(--border)', borderRadius: 12 }}
             />
           </div>
+        </div>
+      ) : null}
+
+      {website?.status === 'published' && website.mode === 'minuteway' ? (
+        <div className="card mb-2">
+          <h2 style={{ marginBottom: 4 }}>Rack QR and scan analytics</h2>
+          <p className="small muted">Create a separate QR for each shelf or rack. Scan counts are recorded against this seller website.</p>
+          <div className="row" style={{ alignItems: 'end', gap: 8, flexWrap: 'wrap' }}>
+            <label className="field" style={{ minWidth: 180 }}>
+              <span>Rack code</span>
+              <input value={rackCode} maxLength={40} onChange={(event) => setRackCode(event.target.value.toUpperCase())} placeholder="A-01" />
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!rackCode.trim() || !!busy}
+              onClick={() => void api.download(`/seller/website/racks/${encodeURIComponent(rackCode.trim())}/qr.svg`, `${website.slug}-rack-${rackCode.trim().toUpperCase()}.svg`).then(() => setMessage('Rack QR downloaded.')).catch((err) => setActionError(err instanceof Error ? err.message : 'Could not download rack QR'))}
+            >
+              Download rack QR
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void reloadRackAnalytics()}>
+              Refresh scans
+            </button>
+          </div>
+          <div className="row-between mt-2">
+            <strong>{rackAnalytics?.total_scans ?? 0} rack scans · last 30 days</strong>
+            <span className="small muted">Sales attribution is not enabled yet.</span>
+          </div>
+          {rackAnalytics?.racks?.length ? (
+            <div className="table-wrap mt-1">
+              <table>
+                <thead><tr><th>Rack</th><th>Scans</th><th>Unique visitors</th></tr></thead>
+                <tbody>
+                  {rackAnalytics.racks.map((rack) => (
+                    <tr key={rack.rack_code}><td>{rack.rack_code}</td><td>{rack.scans}</td><td>{rack.unique_visitors}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="small muted mt-1">No rack scans recorded yet.</p>}
         </div>
       ) : null}
 
