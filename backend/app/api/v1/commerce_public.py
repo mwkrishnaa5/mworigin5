@@ -681,6 +681,19 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
                 note="Razorpay confirmed refund settlement.",
                 meta={"provider": "razorpay", "refund_id": refund_id, "amount_paise": amount},
             ))
+        elif (
+            event_type in ("refund.failed", "refund.cancelled")
+            and order and order.payment_status == "refund_pending"
+            and refund_id and refund_id == order.provider_refund_id
+        ):
+            order.payment_status = "paid"
+            order.provider_refund_id = ""
+            record.status = "processed"
+            db.add(OrderEvent(
+                order_id=order.id, event_type="payment.refund_failed", actor_role="system",
+                note="Razorpay reported that the refund did not settle; payment remains captured.",
+                meta={"provider": "razorpay", "refund_id": refund_id, "provider_event": event_type},
+            ))
         else:
             record.status = "ignored" if event_type != "refund.processed" else "rejected"
             if event_type == "refund.processed" and not valid:
