@@ -468,7 +468,7 @@ def create_shiprocket_return(
         return {"return_id": order.provider_return_id, "status": "already_requested"}
     from app.services import shiprocket
 
-    order_data, item_data = _shiprocket_order_payload(order)
+    order_data, item_data = _shiprocket_order_payload(db, order)
     result = shiprocket.create_return(order_data, item_data)
     return_id = str(result.get("order_id") or result.get("shipment_id") or (result.get("data") or {}).get("order_id") or "")
     if not return_id:
