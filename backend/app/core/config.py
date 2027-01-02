@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     meta_webhook_verify_token: str = ""
 
     s3_bucket: str = ""
+    s3_private_bucket: str = ""
     s3_endpoint: str = ""
     s3_region: str = "ap-south-1"
     s3_access_key: str = ""
