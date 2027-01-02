@@ -1054,3 +1054,83 @@ def test_razorpay_refund_marks_order_refunded_only_after_provider_accepts(client
         headers=seller_headers,
     )
     assert duplicate.status_code == 422
+
+
+def test_whatsapp_cloud_template_send_and_signed_delivery_callback(client, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+
+    from cryptography.fernet import Fernet
+    from app.core.config import settings
+    from app.services import whatsapp_cloud
+
+    _seller_user, seller_headers, product = setup_shop(client, slug="whatsapp-shop")
+    placed = client.post(
+        "/api/v1/public/sites/whatsapp-shop/orders",
+        json=order_payload(product["id"], quantity=1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+
+    monkeypatch.setattr(settings, "business_data_encryption_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "meta_app_secret", "meta-app-secret")
+    monkeypatch.setattr(settings, "whatsapp_verify_token", "verify-token")
+    connection = client.post(
+        "/api/v1/seller/whatsapp-connection",
+        json={
+            "phone": "919999999999",
+            "mode": "cloud_api",
+            "provider_waba_id": "waba-1",
+            "provider_phone_number_id": "phone-number-1",
+            "access_token": "seller-access-token",
+        },
+        headers=seller_headers,
+    )
+    assert connection.status_code == 200, connection.text
+    assert connection.json()["status"] == "configured"
+    assert "access_token" not in connection.json()
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"messages": [{"id": "wamid.test.1"}]}
+
+    monkeypatch.setattr(whatsapp_cloud.httpx, "post", lambda *args, **kwargs: FakeResponse())
+    sent = client.post(
+        f"/api/v1/seller/orders/{order['id']}/whatsapp/send-template?template_name=mworigin_order_update",
+        headers=seller_headers,
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["message_id"] == "wamid.test.1"
+
+    verified = client.get(
+        "/api/v1/webhooks/whatsapp",
+        params={"hub.mode": "subscribe", "hub.verify_token": "verify-token", "hub.challenge": "challenge-123"},
+    )
+    assert verified.status_code == 200
+    assert verified.text == "challenge-123"
+
+    callback = {
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "statuses": [{"id": "wamid.test.1", "status": "delivered", "timestamp": "1800000000"}]
+                }
+            }]
+        }]
+    }
+    raw = json.dumps(callback, separators=(",", ":")).encode()
+    signature = hmac.new(b"meta-app-secret", raw, hashlib.sha256).hexdigest()
+    received = client.post(
+        "/api/v1/webhooks/whatsapp",
+        content=raw,
+        headers={"x-hub-signature-256": "sha256=" + signature},
+    )
+    assert received.status_code == 200, received.text
+    assert received.json()["stored"] == 1
+
+
