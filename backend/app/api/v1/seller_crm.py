@@ -309,6 +309,111 @@ def customer_detail(customer_id: str, seller: CurrentSeller, db: Session = Depen
     return data
 
 
+@router.get("/customers/{customer_id}/timeline")
+def customer_timeline(
+    customer_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+    limit: int = Query(default=100, ge=1, le=250),
+):
+    """Unified, seller-tenant-scoped customer history across enquiries, quotes, orders and follow-ups."""
+    customer = _owned_customer(db, seller.id, customer_id)
+    identity_filters = [
+        Enquiry.contact_email == customer.email if customer.email else False,
+        Enquiry.contact_phone == customer.phone if customer.phone else False,
+    ]
+    order_filters = [
+        Order.customer_email == customer.email if customer.email else False,
+        Order.customer_phone == customer.phone if customer.phone else False,
+    ]
+    if customer.customer_user_id:
+        identity_filters.append(Enquiry.customer_id == customer.customer_user_id)
+        order_filters.append(Order.customer_user_id == customer.customer_user_id)
+
+    enquiries = (
+        db.query(Enquiry)
+        .filter(Enquiry.seller_id == seller.id, or_(*identity_filters))
+        .order_by(Enquiry.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    orders = (
+        db.query(Order)
+        .filter(Order.seller_id == seller.id, or_(*order_filters))
+        .order_by(Order.placed_at.desc())
+        .limit(limit)
+        .all()
+    )
+    enquiry_ids = [row.id for row in enquiries]
+    quotations = (
+        db.query(Quotation)
+        .filter(Quotation.seller_id == seller.id, Quotation.enquiry_id.in_(enquiry_ids))
+        .order_by(Quotation.created_at.desc())
+        .limit(limit)
+        .all()
+    ) if enquiry_ids else []
+    followups = (
+        db.query(CrmFollowUp)
+        .filter(CrmFollowUp.seller_id == seller.id, CrmFollowUp.customer_id == customer.id)
+        .order_by(CrmFollowUp.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    events = []
+    for row in enquiries:
+        events.append({
+            "type": "enquiry",
+            "id": row.id,
+            "occurred_at": row.created_at,
+            "title": f"Enquiry {row.number}",
+            "status": row.status,
+            "summary": row.contact_name or row.company_name or "Customer enquiry",
+            "amount_paise": row.estimated_total_paise,
+            "href": f"/seller/enquiries/{row.id}",
+        })
+    for row in quotations:
+        events.append({
+            "type": "quotation",
+            "id": row.id,
+            "occurred_at": row.created_at,
+            "title": "Quotation sent",
+            "status": row.status,
+            "summary": row.message,
+            "amount_paise": row.total_paise,
+            "href": f"/seller/enquiries/{row.enquiry_id}",
+        })
+    for row in orders:
+        events.append({
+            "type": "order",
+            "id": row.id,
+            "occurred_at": row.placed_at,
+            "title": f"Order {row.number}",
+            "status": row.status,
+            "summary": f"Payment: {row.payment_status}",
+            "amount_paise": row.total_paise,
+            "href": f"/seller/orders/{row.id}",
+        })
+    for row in followups:
+        events.append({
+            "type": "follow_up",
+            "id": row.id,
+            "occurred_at": row.created_at,
+            "title": row.title,
+            "status": row.status,
+            "summary": row.note,
+            "amount_paise": None,
+            "due_at": row.due_at,
+            "href": "",
+        })
+    events.sort(key=lambda item: item["occurred_at"], reverse=True)
+    return {
+        "customer_id": customer.id,
+        "items": events[:limit],
+        "total": len(events),
+        "truncated": len(events) > limit,
+    }
+
+
 @router.get("/follow-ups", response_model=list[CrmFollowUpOut])
 def list_followups(
     seller: CurrentSeller,
