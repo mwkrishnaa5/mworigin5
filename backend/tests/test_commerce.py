@@ -1159,6 +1159,39 @@ def test_whatsapp_cloud_template_send_and_signed_delivery_callback(client, monke
     assert received.status_code == 200, received.text
     assert received.json()["stored"] == 1
 
+    inbound = {
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "metadata": {"phone_number_id": "phone-number-1"},
+                    "contacts": [{"wa_id": "919888888888", "profile": {"name": "Inbound Buyer"}}],
+                    "messages": [{
+                        "id": "wamid.inbound.crm.1",
+                        "from": "919888888888",
+                        "timestamp": "1800000001",
+                        "type": "text",
+                        "text": {"body": "Is my order ready?"},
+                    }],
+                },
+            }],
+        }],
+    }
+    inbound_raw = json.dumps(inbound, separators=(",", ":")).encode()
+    inbound_signature = hmac.new(b"meta-app-secret", inbound_raw, hashlib.sha256).hexdigest()
+    inbound_response = client.post(
+        "/api/v1/webhooks/whatsapp",
+        content=inbound_raw,
+        headers={"x-hub-signature-256": "sha256=" + inbound_signature},
+    )
+    assert inbound_response.status_code == 200, inbound_response.text
+    inbox = client.get("/api/v1/seller/crm/conversations?status=all", headers=seller_headers)
+    assert inbox.status_code == 200, inbox.text
+    assert any(
+        message["body"] == "Is my order ready?"
+        for conversation in inbox.json()["items"]
+        for message in conversation["messages"]
+    )
+
 
 
 
