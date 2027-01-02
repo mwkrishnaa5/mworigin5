@@ -177,7 +177,8 @@ th{{background:#f7f7f7;color:#777}}td:last-child,th:last-child{{text-align:right
 <h2>Bill to</h2><div>{html.escape(order.customer_name)}<br><span class="muted">{html.escape(order.customer_phone)} · {html.escape(order.customer_email)}<br>{html.escape(order.shipping_address)}<br>{html.escape(order.shipping_city)} {html.escape(order.shipping_state)} {html.escape(order.shipping_pincode)}</span></div>
 <table><thead><tr><th>Product</th><th>SKU</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>{rows}</tbody></table>
 <div class="box"><div class="row"><span>Subtotal</span><strong>{_inr(order.subtotal_paise)}</strong></div>
-<div class="row"><span>Shipping</span><strong>{_inr(order.shipping_paise) if order.shipping_paise else 'Seller will confirm'}</strong></div>
+<div class="row"><span>Tax / GST</span><strong>{_inr(order.tax_paise)}</strong></div>
+<div class="row"><span>Shipping / freight</span><strong>{_inr(order.shipping_paise) if order.shipping_paise else 'Seller will confirm'}</strong></div>
 <div class="row total"><span>Total</span><span>{_inr(order.total_paise)}</span></div>
 <div class="row muted"><span>Payment</span><span>{html.escape(payment_label)} · {html.escape(order.payment_status.replace('_', ' ').title())}</span></div></div>
 {courier}
