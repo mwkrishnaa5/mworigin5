@@ -109,3 +109,31 @@ CI validates code and migration compatibility, not live provider credentials, pr
 - Customer checkout displays the locked quotation subtotal, tax and freight.
 - Added a regression test covering negotiated line price, tax, freight and resulting order snapshot.
 - Latest migration and code changes are not yet CI-verified. Production tax-invoice compliance and seller GST configuration still require review.
+
+
+## Provider integration implementation — 2027-01-02
+
+The current branch now contains provider-facing code in addition to the original manual UPI workflow:
+
+- Razorpay: seller-owned payment-order creation, signed raw-body webhook verification, durable provider-event ledger with unique provider event IDs, captured-amount/currency/order matching, duplicate callback handling, and full-refund request flow. Payment is marked paid only after a valid captured callback. Refund API calls require a captured Razorpay payment.
+- WhatsApp Cloud API: per-seller phone-number ID and access token configuration; access tokens are encrypted using `BUSINESS_DATA_ENCRYPTION_KEY` and never returned by the connection API. Sellers can send an approved template to the order customer. Signed Meta callbacks persist sent/delivered/read/failed status events; order-linked events are surfaced in the CRM customer timeline.
+- Shiprocket: server-side authentication, shipment creation, AWB assignment, tracking refresh and return pickup request endpoints. Provider shipment/return references are stored on the order. Shiprocket account pickup-location, package dimensions/weight, COD mapping and live provider response behavior must be checked against the seller's actual account configuration before production use.
+- GST invoice: seller GSTIN and place of supply are shown; entered tax is displayed as CGST/SGST for same-state supply and IGST for inter-state supply. The tax amount is still sourced from the seller quotation/order snapshot; the system does not infer HSN/SAC or tax rates and must not be treated as a substitute for a GST professional's invoice compliance review.
+- Stock: checkout now uses a conditional database stock decrement so concurrent orders cannot both consume the same remaining quantity.
+
+### Provider environment variables
+
+- Razorpay: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`.
+- WhatsApp: seller-specific encrypted credentials are entered through the seller connection API; configure `BUSINESS_DATA_ENCRYPTION_KEY`, `META_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_GRAPH_VERSION`. The selected template must be approved by Meta and recipients must have opted in.
+- Shiprocket: `SHIPROCKET_EMAIL`, `SHIPROCKET_PASSWORD`, optional `SHIPROCKET_BASE_URL`.
+
+### Still required before production acceptance
+
+- Add automated provider sandbox tests against actual Razorpay/Meta/Shiprocket accounts and verify all provider API response variants.
+- Configure Meta callback URL and subscription fields in the business app; inbound WhatsApp messages are durably recorded but are not yet a complete two-way agent inbox with assignment/reply workflow.
+- Implement Shiprocket callback signature verification and automatic carrier event ingestion; current tracking refresh is seller-triggered. Delhivery is not implemented in this branch.
+- Add partial refunds, refund webhook reconciliation and a refund ledger; current Razorpay endpoint supports a full refund only.
+- Validate GST rate/HSN/SAC, invoice series, seller registration applicability, place-of-supply and credit-note treatment with a qualified GST reviewer.
+- Run complete backend tests, SQLite and PostgreSQL migration upgrade/downgrade, frontend build, browser E2E, security review and backup/restore drills. No green result is claimed until CI reports it for the latest branch head.
+- Live operation requires real provider credentials, approved templates, correct pickup configuration, provider-side webhook registration and a staging settlement/shipment test.
+
