@@ -481,7 +481,7 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         db.rollback()
         return {"received": True, "duplicate": True}
 
-    if event_type not in {"payment.captured", "order.paid"}:
+    if event_type != "payment.captured":
         record.status = "ignored"
         record.processed_at = datetime.now(timezone.utc)
         db.commit()
@@ -497,11 +497,13 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     currency = str(payment.get("currency", "")).upper()
     payment_status = str(payment.get("status", "")).lower()
     if (
-        not isinstance(amount, int)
+        not payment.get("id")
+        or not isinstance(amount, int)
         or isinstance(amount, bool)
         or amount != order.total_paise
         or currency != "INR"
         or payment_status != "captured"
+        or (order.provider_order_id and str(payment.get("order_id", "")) != order.provider_order_id)
     ):
         record.status = "rejected"
         record.error = "Payment amount, currency, or capture status did not match the order"
