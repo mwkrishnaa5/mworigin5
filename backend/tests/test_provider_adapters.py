@@ -3,9 +3,9 @@ from app.services import shiprocket
 
 
 def test_shiprocket_adapter_authenticates_and_creates_order(monkeypatch):
-    settings.shiprocket_email = "merchant@example.com"
-    settings.shiprocket_password = "test-password"
-    settings.shiprocket_base_url = "https://api.shiprocket.test/v1/external"
+    monkeypatch.setattr(settings, "shiprocket_email", "merchant@example.com")
+    monkeypatch.setattr(settings, "shiprocket_password", "test-password")
+    monkeypatch.setattr(settings, "shiprocket_base_url", "https://api.shiprocket.test/v1/external")
     calls = []
 
     class Response:
@@ -53,8 +53,8 @@ def test_shiprocket_adapter_authenticates_and_creates_order(monkeypatch):
 
 
 def test_shiprocket_requires_credentials(monkeypatch):
-    settings.shiprocket_email = ""
-    settings.shiprocket_password = ""
+    monkeypatch.setattr(settings, "shiprocket_email", "")
+    monkeypatch.setattr(settings, "shiprocket_password", "")
     from app.core.errors import ServiceUnavailable
 
     try:
