@@ -416,7 +416,7 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
             connection = db.query(WhatsAppConnection).filter(
                 WhatsAppConnection.provider_phone_number_id == phone_number_id,
                 WhatsAppConnection.mode == "cloud_api",
-                WhatsAppConnection.status == "configured",
+                WhatsAppConnection.status.in_(("configured", "verified")),
             ).first() if phone_number_id else None
             contacts = value.get("contacts", []) if isinstance(value, dict) else []
             contact_map = {
