@@ -109,11 +109,15 @@ export default function SiteCheckout() {
   }, [cart.lines, checkoutData, directProductId, directQuantity, website])
 
   const total = lines.reduce((sum, line) => sum + line.unit_price_paise * line.quantity, 0)
+  const subtotal = checkoutData?.quotation_subtotal_paise ?? total
+  const quotationTax = checkoutData?.quotation_tax_paise ?? 0
+  const quotationShipping = checkoutData?.quotation_shipping_paise ?? 0
+  const quotedTotal = checkoutData?.quotation_total_paise ?? (total + quotationTax + quotationShipping)
   const checkoutExtensions = (website?.extensions ?? []).filter((item) => item.slot === 'checkout')
   const codFeeExt = checkoutExtensions.find((item) => item.kind === 'cod_fee')
   const codFeePaise = form.payment_method === 'cod' ? Number(codFeeExt?.config?.fee_paise || 0) : 0
   const appFeePaise = codFeePaise
-  const estimatedTotal = total + appFeePaise
+  const estimatedTotal = quotedTotal + appFeePaise
   const loading = siteLoading || checkoutLoading
   const loadError = siteError || checkoutError
 
@@ -207,7 +211,9 @@ export default function SiteCheckout() {
       {!website.website.accept_orders ? (
         <div className="alert alert-warning mb-2">This seller has not enabled orders on this website yet.</div>
       ) : null}
-      {handoff ? <div className="alert alert-info mb-2">Items from your Mworigin enquiry are pre-filled below.</div> : null}
+      {checkoutData?.quotation_id ? (
+        <div className="alert alert-info mb-2">Fixed quotation checkout · line prices, GST and freight are locked to quotation {checkoutData.quotation_id} until the link expires.</div>
+      ) : handoff ? <div className="alert alert-info mb-2">Items from your Mworigin enquiry are pre-filled below. Catalogue prices apply unless a fixed quotation link was sent.</div> : null}
       {!user ? (
         <div className="alert alert-info mb-2">
           You are checking out as a guest. <Link to={`/site/${slug}/login?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`}>Sign in</Link> to keep this order in your account.
@@ -300,13 +306,14 @@ export default function SiteCheckout() {
             ))}
           </div>
           <div className="divider" />
-          <div className="row-between"><span>Subtotal</span><span>{formatINR(total)}</span></div>
-          <div className="row-between"><span>Shipping</span><span>Seller will confirm</span></div>
+          <div className="row-between"><span>Subtotal</span><span>{formatINR(subtotal)}</span></div>
+          {checkoutData?.quotation_id ? <div className="row-between"><span>GST / tax</span><span>{formatINR(quotationTax)}</span></div> : null}
+          <div className="row-between"><span>Shipping / freight</span><span>{checkoutData?.quotation_id ? formatINR(quotationShipping) : 'Seller will confirm'}</span></div>
           {appFeePaise ? (
             <div className="row-between"><span>{codFeeExt?.config?.label || 'App fee'}</span><span>{formatINR(appFeePaise)}</span></div>
           ) : null}
           <div className="row-between" style={{ fontSize: '1.1rem', fontWeight: 800 }}><span>Total</span><span>{formatINR(estimatedTotal)}</span></div>
-          <p className="small muted">Final fees are confirmed by the seller when the order is placed.</p>
+          <p className="small muted">{checkoutData?.quotation_id ? 'Quoted product prices, GST and freight are fixed for this checkout. Any applicable platform/app fee is shown separately.' : 'Final fees are confirmed by the seller when the order is placed.'}</p>
           <button className="btn btn-primary mt-2" disabled={busy || !lines.length || !website.website.accept_orders || !availablePaymentMethods.length} style={{ width: '100%' }}>
             {busy ? 'Placing order…' : 'Place order'}
           </button>
