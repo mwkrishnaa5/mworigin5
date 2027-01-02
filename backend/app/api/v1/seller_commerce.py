@@ -363,6 +363,8 @@ def book_shiprocket_shipment(
         db.commit()
     assigned = shiprocket.assign_awb(int(order.provider_shipment_id))
     data = assigned.get("response") or assigned.get("data") or assigned
+    if isinstance(data.get("data"), dict):
+        data = data["data"]
     awb = str(data.get("awb_code") or data.get("awb") or "")
     if not awb:
         raise ServiceUnavailable("Shiprocket has not assigned an AWB yet; retry the booking action")
@@ -370,6 +372,7 @@ def book_shiprocket_shipment(
     order.courier = str(data.get("courier_name") or "Shiprocket")[:80]
     order.tracking_url = str(data.get("tracking_url") or "")[:400]
     order.status = "shipped"
+    order.shipped_at = datetime.now(timezone.utc)
     db.add(
         OrderEvent(
             order_id=order.id,
