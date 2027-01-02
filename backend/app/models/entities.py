@@ -228,6 +228,7 @@ class ChannelConversation(Base, TimestampMixin):
     external_thread_id: Mapped[str] = mapped_column(String(200), nullable=False)
     participant_external_id: Mapped[str] = mapped_column(String(200), nullable=False)
     participant_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    assigned_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="open")
     unread_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
