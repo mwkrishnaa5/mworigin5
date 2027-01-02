@@ -124,9 +124,10 @@ def invoice_html(db: Session, order: Order) -> str:
         .all()
     )
     rows = "".join(
-        f"<tr><td>{html.escape(item.product_name)}</td><td>{html.escape(item.sku or '—')}</td>"
-        f"<td>{item.quantity} {html.escape(item.unit)}</td><td>{_inr(item.unit_price_paise)}</td>"
-        f"<td>{_inr(item.line_total_paise)}</td></tr>"
+        f"<tr><td>{html.escape(item.product_name)}</td><td>{html.escape(item.hsn_sac_code or '—')}</td>"
+        f"<td>{html.escape(item.sku or '—')}</td><td>{item.quantity} {html.escape(item.unit)}</td>"
+        f"<td>{_inr(item.unit_price_paise)}</td><td>{float(item.gst_rate or 0):g}%</td>"
+        f"<td>{_inr(item.line_total_paise)}</td><td>{_inr(item.tax_paise)}</td></tr>"
         for item in items
     )
     seller_name = html.escape(seller.business_name if seller else "Seller")
@@ -190,11 +191,11 @@ th{{background:#f7f7f7;color:#777}}td:last-child,th:last-child{{text-align:right
 @media print{{body{{background:white;padding:0}}.invoice{{border:0}}.print{{display:none}}}}
 </style></head><body><div class="invoice">
 <div class="row"><div><h1>{seller_name}</h1><p class="muted">{seller_address}<br>{seller_contact}</p>{gstin_line}{website_line}</div>
-<div style="text-align:right"><div class="muted">Invoice</div><h1>{html.escape(order.number)}</h1><div class="muted">{order.placed_at.strftime('%d %b %Y')}</div></div></div>
+<div style="text-align:right"><div class="muted">{("TAX INVOICE" if seller_gstin else "INVOICE")}</div><h1>{html.escape(order.number)}</h1><div class="muted">{order.placed_at.strftime('%d %b %Y')}</div></div></div>
 <h2>Bill to</h2><div>{html.escape(order.customer_name)}<br><span class="muted">{html.escape(order.customer_phone)} · {html.escape(order.customer_email)}<br>{html.escape(order.shipping_address)}<br>{html.escape(order.shipping_city)} {html.escape(order.shipping_state)} {html.escape(order.shipping_pincode)}</span></div>
-<table><thead><tr><th>Product</th><th>SKU</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>{rows}</tbody></table>
+<table><thead><tr><th>Product</th><th>HSN/SAC</th><th>SKU</th><th>Qty</th><th>Rate</th><th>GST %</th><th>Taxable value</th><th>GST</th></tr></thead><tbody>{rows}</tbody></table>
 <div class="box"><div class="row"><span>Subtotal</span><strong>{_inr(order.subtotal_paise)}</strong></div>
-{tax_lines}<div class="row muted"><span>Place of supply</span><span>{place_of_supply}</span></div>
+{tax_lines}<div class="row muted"><span>Place of supply</span><span>{place_of_supply}</span></div>\n<div class="row muted"><span>Reverse charge</span><span>No (seller declaration)</span></div>
 <div class="row"><span>Shipping / freight</span><strong>{_inr(order.shipping_paise) if order.shipping_paise else 'Seller will confirm'}</strong></div>
 <div class="row total"><span>Total</span><span>{_inr(order.total_paise)}</span></div>
 <div class="row muted"><span>Payment</span><span>{html.escape(payment_label)} · {html.escape(order.payment_status.replace('_', ' ').title())}</span></div></div>
