@@ -73,7 +73,7 @@ def _merge_cart_items(*item_sets: list[dict]) -> list[dict]:
 def get_site_cart(
     slug: str,
     cart_key: str = Query(default="", min_length=20, max_length=100),
-    user: OptionalUser = None,
+    user: OptionalUser,
     db: Session = Depends(get_db),
 ):
     website = _published_website(db, slug)
