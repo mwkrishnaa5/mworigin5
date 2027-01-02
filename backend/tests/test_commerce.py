@@ -1134,3 +1134,33 @@ def test_whatsapp_cloud_template_send_and_signed_delivery_callback(client, monke
     assert received.json()["stored"] == 1
 
 
+
+
+def test_invoice_shows_gstin_and_splits_intra_and_inter_state_tax(client):
+    from app.core.db import SessionLocal
+    from app.models import Order, Seller
+    from app.services.commerce import invoice_html
+
+    _seller_user, _seller_headers, product = setup_shop(client, slug="gst-invoice-shop")
+    placed = client.post(
+        "/api/v1/public/sites/gst-invoice-shop/orders",
+        json=order_payload(product["id"], quantity=1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = placed.json()["order"]["id"]
+    with SessionLocal() as db:
+        order = db.get(Order, order_id)
+        seller = db.get(Seller, order.seller_id)
+        seller.gstin = "36ABCDE1234F1Z5"
+        seller.state = "Telangana"
+        order.tax_paise = 18000
+        intra = invoice_html(db, order)
+        assert "GSTIN: 36ABCDE1234F1Z5" in intra
+        assert "CGST" in intra and "SGST" in intra
+        assert "IGST" not in intra
+
+        order.shipping_state = "Karnataka"
+        inter = invoice_html(db, order)
+        assert "IGST" in inter
+        assert "CGST" not in inter and "SGST" not in inter
