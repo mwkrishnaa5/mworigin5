@@ -667,6 +667,14 @@ class ProductCreateIn(BaseModel):
             raise ValueError(f"product_type must be one of {PRODUCT_TYPES}")
         return value
 
+    @field_validator("hsn_code")
+    @classmethod
+    def valid_hsn_code(cls, value: str) -> str:
+        value = value.strip()
+        if value and not re.fullmatch(r"\d{4}|\d{6}|\d{8}", value):
+            raise ValueError("HSN/SAC must contain 4, 6 or 8 digits")
+        return value
+
     @field_validator("stock_status")
     @classmethod
     def valid_stock(cls, value: str) -> str:
@@ -675,39 +683,14 @@ class ProductCreateIn(BaseModel):
         return value
 
 
-class ProductUpdateIn(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=180)
-    category_id: str | None = None
-    sku: str | None = Field(default=None, max_length=60)
-    description: str | None = Field(default=None, max_length=10000)
-    product_type: str | None = None
-    price_paise: int | None = Field(default=None, ge=0)
-    wholesale_price_paise: int | None = Field(default=None, ge=0)
-    moq: int | None = Field(default=None, ge=1)
-    unit: str | None = Field(default=None, max_length=30)
-    stock_status: str | None = None
-    track_inventory: bool | None = None
-    stock_quantity: int | None = Field(default=None, ge=0)
-    city: str | None = Field(default=None, max_length=80)
-    gst_rate: float | None = Field(default=None, ge=0, le=100)
-    hsn_code: str | None = Field(default=None, max_length=20)
-    lead_time_days: int | None = Field(default=None, ge=0, le=3650)
-    payment_terms: str | None = Field(default=None, max_length=200)
-    sample_available: bool | None = None
-    sample_price_paise: int | None = Field(default=None, ge=0)
-    warranty_policy: str | None = Field(default=None, max_length=300)
-    return_policy: str | None = Field(default=None, max_length=300)
-    delivery_cities: str | None = Field(default=None, max_length=300)
-    packaging_details: str | None = Field(default=None, max_length=300)
-    price_breaks: list[PriceBreakIn] | None = None
-    status: Literal["draft", "active", "archived"] | None = None
-    is_featured: bool | None = None
-
-    @field_validator("product_type")
+    @field_validator("hsn_code")
     @classmethod
-    def valid_type(cls, value: str | None) -> str | None:
-        if value is not None and value not in PRODUCT_TYPES:
-            raise ValueError(f"product_type must be one of {PRODUCT_TYPES}")
+    def valid_hsn_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if value and not re.fullmatch(r"\d{4}|\d{6}|\d{8}", value):
+            raise ValueError("HSN/SAC must contain 4, 6 or 8 digits")
         return value
 
     @field_validator("stock_status")
