@@ -376,6 +376,14 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
                     ProviderWebhookEvent.provider_event_id == message_id,
                 ).first()
                 event_key = f"{message_id}:{status_name}:{timestamp}"[:160]
+                if db.query(ProviderWebhookEvent.id).filter(
+                    ProviderWebhookEvent.provider == "whatsapp",
+                    ProviderWebhookEvent.provider_event_id == event_key,
+                ).first():
+                    continue
+                db.query(ChannelMessage).filter(
+                    ChannelMessage.provider_message_id == message_id,
+                ).update({ChannelMessage.status: status_name}, synchronize_session=False)
                 event = ProviderWebhookEvent(
                     provider="whatsapp",
                     provider_event_id=event_key,
