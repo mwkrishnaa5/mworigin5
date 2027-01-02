@@ -6,6 +6,12 @@ import { formatDate, formatINR, titleCase } from '../../lib/format'
 import type { OrderComplaint, OrderTrust, PublicOrder, Warranty } from '../../lib/types'
 import { useApi } from '../../lib/useApi'
 
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void }
+  }
+}
+
 const STEPS = ['pending', 'confirmed', 'packed', 'shipped', 'delivered']
 
 export default function SiteOrderTracking() {
@@ -451,7 +457,7 @@ export default function SiteOrderTracking() {
                   Payment is handled directly with the seller. Your order remains unpaid until the seller reconciles and confirms it; Mworigin does not collect or verify payments.
                   {order.payment_status === 'verification_pending' ? ' Your transaction reference is awaiting seller review.' : ''}
                 </div>
-                {order.payment_method === 'razorpay' ? (
+                {order.payment_method !== 'cod' && !['paid', 'refunded'].includes(order.payment_status) ? (
                   <div className="stack mt-2">
                     <button type="button" className="btn btn-primary" disabled={razorpayBusy || order.payment_status === 'refund_pending'} onClick={() => void startRazorpayCheckout()}>
                       {razorpayBusy ? 'Opening secure checkout…' : 'Pay securely with Razorpay'}
