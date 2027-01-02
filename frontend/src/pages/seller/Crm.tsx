@@ -212,6 +212,12 @@ export function SellerLeads() {
     status: string
   }[]>('/seller/crm/follow-ups')
   const [status, setStatus] = useState('')
+  const [selectedCustomer, setSelectedCustomer] = useState('')
+  const timeline = useApi<{
+    items: { id: string; type: string; occurred_at: string; title: string; status: string; summary: string; amount_paise: number | null; href: string }[]
+    total: number
+    truncated: boolean
+  }>(selectedCustomer ? `/seller/crm/customers/${selectedCustomer}/timeline` : null)
   const [customerId, setCustomerId] = useState('')
   const [followUpTitle, setFollowUpTitle] = useState('')
   const [followUpDue, setFollowUpDue] = useState('')
@@ -278,7 +284,7 @@ export function SellerLeads() {
   return (
     <div className="studio-page">
       <div className="page-head">
-        <div><div className="eyebrow">Lead pipeline</div><h1>Customers & Leads</h1><p>Integration leads and future Customer 360 records.</p></div>
+        <div><div className="eyebrow">Lead pipeline</div><h1>Customers & Leads</h1><p>Integration leads, customer records and a unified activity timeline.</p></div>
       </div>
       <div className="studio-toolbar">
         <select value={status} onChange={(event) => setStatus(event.target.value)}>
@@ -294,11 +300,38 @@ export function SellerLeads() {
               {customers.data.slice(0, 8).map((customer) => (
                 <div className="row-between" key={customer.id}>
                   <div><strong>{customer.name || customer.email || customer.phone}</strong><div className="small muted">{customer.channel} · {customer.company || 'Individual customer'}</div></div>
-                  <StatusBadge status={customer.lead_status} />
+                  <div className="row gap-1">
+                    <StatusBadge status={customer.lead_status} />
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedCustomer(customer.id)}>Timeline</button>
+                  </div>
                 </div>
               ))}
             </div>
           ) : <EmptyState title="No linked customer records" />}
+        </div>
+        <div className="card">
+          <h2>Customer timeline</h2>
+          {selectedCustomer ? (
+            timeline.loading ? <PageLoader /> : timeline.error ? <ErrorNote message={timeline.error} /> : timeline.data?.items.length ? (
+              <div className="stack">
+                {timeline.data.items.map((item) => (
+                  <div className="row-between" key={`${item.type}-${item.id}`}>
+                    <div>
+                      <strong>{item.title}</strong>
+                      <div className="small muted">{item.type.replaceAll('_', ' ')} · {formatDate(item.occurred_at)}</div>
+                      <div className="small">{item.summary}</div>
+                      {item.amount_paise !== null ? <div className="small">{formatINR(item.amount_paise)}</div> : null}
+                    </div>
+                    <div className="stack">
+                      <StatusBadge status={item.status} />
+                      {item.href ? <Link className="btn btn-ghost btn-sm" to={item.href}>Open</Link> : null}
+                    </div>
+                  </div>
+                ))}
+                {timeline.data.truncated ? <p className="small muted">Showing the most recent 100 activities.</p> : null}
+              </div>
+            ) : <EmptyState title="No customer activity yet" />
+          ) : <p className="small muted">Choose Timeline on a customer record to view enquiries, quotations, orders and follow-ups.</p>}
         </div>
         <form className="card stack" onSubmit={createFollowUp}>
           <h2>Schedule follow-up</h2>
