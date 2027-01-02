@@ -666,6 +666,85 @@ def book_delhivery_shipment(
     return {"waybill": order.tracking_number, "tracking_url": order.tracking_url}
 
 
+@router.post("/orders/{order_id}/delhivery/return")
+def create_delhivery_return(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    reason: str = Query(min_length=3, max_length=250),
+    pickup_location: str = Query(default="Primary", min_length=2, max_length=100),
+    db: Session = Depends(get_db),
+):
+    """Create one full-order Delhivery reverse pickup from the customer's address."""
+    order = db.query(Order).filter(
+        Order.id == order_id, Order.seller_id == seller.id
+    ).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
+    if order.courier != "Delhivery" or not order.tracking_number:
+        raise ValidationError("A delivered Delhivery shipment is required for a return")
+    if order.status != "delivered":
+        raise ValidationError("Only delivered orders can be returned")
+    if order.provider_return_id:
+        return {"return_waybill": order.provider_return_id, "status": "already_created"}
+    if not all((seller.address, seller.city, seller.state, seller.pincode, seller.phone)):
+        raise ValidationError("Complete seller return address, city, state, pincode and phone are required")
+    from app.services import delhivery
+
+    rows = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
+    order_data = {
+        "number": order.number, "customer_name": order.customer_name,
+        "address": order.shipping_address, "city": order.shipping_city,
+        "state": order.shipping_state, "pincode": order.shipping_pincode,
+        "phone": order.customer_phone, "total_rupees": round(order.total_paise / 100, 2),
+        "weight_kg": 0.5,
+    }
+    item_data = [{"name": row.product_name, "units": row.quantity} for row in rows]
+    created = delhivery.create_return_shipment(
+        order_data, item_data, pickup_location,
+        {
+            "name": seller.business_name, "address": seller.address,
+            "city": seller.city, "state": seller.state, "pincode": seller.pincode,
+            "phone": seller.phone,
+        },
+        reason,
+    )
+    order.provider_return_id = str(created["return_id"])
+    db.add(OrderEvent(
+        order_id=order.id, event_type="shipment.return_pickup_created", actor_role="seller",
+        note="Delhivery accepted a reverse pickup request.",
+        meta={"provider": "delhivery", "return_waybill": created["waybill"], "reason": reason[:250]},
+    ))
+    audit.record(db, user, "order.delhivery_return_created", "order", order.id,
+                 {"return_waybill": created["waybill"]})
+    db.commit()
+    return {"return_waybill": created["waybill"], "tracking_url": created["tracking_url"], "status": "created"}
+
+
+@router.get("/orders/{order_id}/delhivery/label")
+def get_delhivery_label(
+    order_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    if order.courier != "Delhivery" or not order.tracking_number:
+        raise ValidationError("This order has no Delhivery waybill")
+    from app.services import delhivery
+
+    label = delhivery.get_shipping_label(order.tracking_number)
+    if label.get("pdf_bytes"):
+        return Response(
+            content=label["pdf_bytes"], media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="mworigin-{order.number}-label.pdf"',
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    return {"waybill": order.tracking_number, "label_url": label["label_url"]}
+
+
 @router.post("/orders/{order_id}/delhivery/refresh-tracking")
 def refresh_delhivery_tracking(
     order_id: str,
