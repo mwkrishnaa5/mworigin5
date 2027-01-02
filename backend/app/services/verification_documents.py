@@ -47,7 +47,30 @@ def save_verification_proof(upload: UploadFile, seller_id: str) -> str:
 
 def validate_seller_proof(path: str, seller_id: str) -> None:
     try:
-        _local_proof_path(path, seller_id, allow_legacy=False)
+        if path.startswith("https://"):
+            key = _s3_proof_key(path)
+            _validate_proof_key(key, seller_id, allow_legacy=False)
+            private_bucket = settings.s3_private_bucket or settings.s3_bucket
+            if not (private_bucket and settings.s3_access_key and settings.s3_secret_key):
+                raise NotFound("Verification document not found")
+            import boto3
+            from botocore.config import Config
+            from botocore.exceptions import ClientError
+
+            client = boto3.client(
+                "s3",
+                endpoint_url=settings.s3_endpoint or None,
+                region_name=settings.s3_region,
+                aws_access_key_id=settings.s3_access_key,
+                aws_secret_access_key=settings.s3_secret_key,
+                config=Config(s3={"addressing_style": "path"}),
+            )
+            try:
+                client.head_object(Bucket=private_bucket, Key=key)
+            except ClientError as exc:
+                raise NotFound("Verification document not found") from exc
+        else:
+            _local_proof_path(path, seller_id, allow_legacy=False)
     except NotFound as exc:
         raise ValidationError("Upload a valid verification document for this seller") from exc
 
@@ -162,7 +185,7 @@ def _s3_proof_key(path: str) -> str:
 
 
 def _read_s3_proof(path: str) -> tuple[bytes, str, str]:
-    if not (settings.s3_bucket and settings.s3_access_key and settings.s3_secret_key):
+    if not ((settings.s3_private_bucket or settings.s3_bucket) and settings.s3_access_key and settings.s3_secret_key):
         raise NotFound("Verification document not found")
     key = _s3_proof_key(path)
     import boto3
