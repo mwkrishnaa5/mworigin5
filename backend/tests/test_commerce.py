@@ -998,7 +998,7 @@ def test_razorpay_order_creation_and_signed_webhook_are_idempotent(client, monke
 def test_razorpay_webhook_rejects_wrong_signature(client, monkeypatch):
     from app.core.config import settings
 
-    settings.razorpay_webhook_secret = "webhook-secret"
+    monkeypatch.setattr(settings, "razorpay_webhook_secret", "webhook-secret")
     response = client.post(
         "/api/v1/webhooks/razorpay",
         content=b'{"event":"payment.captured"}',
@@ -1025,8 +1025,8 @@ def test_razorpay_refund_marks_order_refunded_only_after_provider_accepts(client
     )
     assert placed.status_code == 201, placed.text
     order = placed.json()["order"]
-    settings.razorpay_key_id = "rzp_test_key"
-    settings.razorpay_key_secret = "rzp_test_secret"
+    monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_key")
+    monkeypatch.setattr(settings, "razorpay_key_secret", "rzp_test_secret")
 
     class FakeResponse:
         def raise_for_status(self):
