@@ -79,3 +79,12 @@ CI validates code and migration compatibility, not live provider credentials, pr
 - Added regression tests for rack and product scan → order attribution and analytics in `backend/tests/test_commerce.py`.
 - Added rack/product attributed order-value tables to Seller → Website in `frontend/src/pages/seller/Website.tsx`.
 - The commits after the earlier CI #34 result have not yet returned a verifiable GitHub Actions run. Treat these changes as CI-pending until the latest head SHA has green checks.
+
+
+## Seller CRM follow-up — 2027-01-02
+
+- Added `GET /api/v1/seller/crm/customers/{customer_id}/timeline`, returning a chronological, seller-tenant-scoped feed of matching enquiries, quotations, orders and follow-ups.
+- Added a Timeline action and activity panel in Seller → CRM → Customers & Leads.
+- Added a regression test covering enquiry/quotation history and cross-seller denial.
+- This timeline does not yet merge ambiguous duplicate identities across different phone/email values or ingest WhatsApp Cloud API conversations. Those remain separate work.
+- Latest CRM and QR analytics changes require a green CI run before acceptance.
