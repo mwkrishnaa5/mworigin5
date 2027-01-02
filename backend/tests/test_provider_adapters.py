@@ -44,6 +44,7 @@ def test_shiprocket_adapter_authenticates_and_creates_order(monkeypatch):
             "payment_status": "paid",
             "payment_method": "online",
             "subtotal_rupees": 500.0,
+            "total_rupees": 500.0,
         },
         [{"name": "Test product", "sku": "SKU-1", "units": 1, "selling_price": 500.0}],
     )
