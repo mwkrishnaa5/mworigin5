@@ -14,6 +14,7 @@ from app.models import (
     IntegrationLead,
     InstagramConnection,
     Order,
+    ProviderWebhookEvent,
     Product,
     Quotation,
     WhatsAppConnection,
@@ -393,6 +394,30 @@ def customer_timeline(
             "amount_paise": row.total_paise,
             "href": f"/seller/orders/{row.id}",
         })
+    order_ids = [row.id for row in orders]
+    whatsapp_events = (
+        db.query(ProviderWebhookEvent)
+        .filter(
+            ProviderWebhookEvent.provider == "whatsapp",
+            ProviderWebhookEvent.order_id.in_(order_ids),
+        )
+        .order_by(ProviderWebhookEvent.received_at.desc())
+        .limit(limit)
+        .all()
+    ) if order_ids else []
+    for row in whatsapp_events:
+        payload = row.payload or {}
+        message_id = str(payload.get("message_id", ""))
+        events.append({
+            "type": "whatsapp",
+            "id": row.id,
+            "occurred_at": row.processed_at or row.received_at,
+            "title": row.event_type.replace(".", " ").replace("_", " ").title(),
+            "status": row.status,
+            "summary": f"WhatsApp message {message_id[:24]}" if message_id else "WhatsApp message activity",
+            "amount_paise": None,
+            "href": f"/seller/orders/{row.order_id}" if row.order_id else "",
+        })
     for row in followups:
         events.append({
             "type": "follow_up",
@@ -412,6 +437,7 @@ def customer_timeline(
         or len(orders) == limit
         or len(quotations) == limit
         or len(followups) == limit
+        or len(whatsapp_events) == limit
     )
     return {
         "customer_id": customer.id,
