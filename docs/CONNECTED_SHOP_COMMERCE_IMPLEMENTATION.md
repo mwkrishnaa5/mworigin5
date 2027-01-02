@@ -28,6 +28,15 @@ This change extends the existing seller website, enquiry, order, UPI and trackin
 - `frontend/src/pages/customer/SiteOrderTracking.tsx`: PhonePe/UPI payment action, UPI transaction reference and paid-invoice visibility.
 - Tests added/updated in `backend/tests/test_seller_website.py`, `backend/tests/test_enquiries.py` and `backend/tests/test_commerce.py`.
 
+## QR scan instrumentation added in the follow-up
+
+- Seller-scoped product QR endpoint: `GET /api/v1/seller/website/products/{product_id}/qr.svg`.
+- Seller-scoped rack QR endpoint: `GET /api/v1/seller/website/racks/{rack_code}/qr.svg`.
+- Storefront QR visits are recorded as `rack_scan` or `product_scan` events, with a seller-owned product check for product scans.
+- Seller rack scan report: `GET /api/v1/seller/website/analytics/racks?days=30`; it reports scans and unique visitors for the seller's own published website.
+- Seller Website now exposes rack QR download and rack scan counts.
+- Scan counts are not sales attribution. A rack scan is not evidence that an order came from that rack; checkout/order attribution must be captured and validated separately. Product QR links currently identify the product in the URL and record the scan; automatic product-detail deep-opening still needs storefront UI work.
+
 ## Important boundaries — do not overstate readiness
 
 - **UPI is direct seller-to-customer payment, not a payment gateway.** The generated UPI intent opens PhonePe/another UPI app. The customer enters the UTR/reference; the seller must independently reconcile the transaction and confirm it. A submitted reference is not proof of payment. There is no PhonePe/Razorpay webhook or automatic payment capture in this change.
