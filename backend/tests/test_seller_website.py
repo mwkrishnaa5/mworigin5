@@ -223,3 +223,20 @@ def test_published_shop_exposes_printable_qr_code(client):
     assert qr.status_code == 200, qr.text
     assert "image/svg+xml" in qr.headers["content-type"]
     assert "<svg" in qr.text
+
+    product_qr = client.get(f"/api/v1/seller/website/products/{product['id']}/qr.svg", headers=headers)
+    assert product_qr.status_code == 200, product_qr.text
+    assert "image/svg+xml" in product_qr.headers["content-type"]
+    assert "<svg" in product_qr.text
+
+    rack_qr = client.get("/api/v1/seller/website/racks/A-12/qr.svg", headers=headers)
+    assert rack_qr.status_code == 200, rack_qr.text
+    assert "<svg" in rack_qr.text
+
+    invalid_rack = client.get("/api/v1/seller/website/racks/../qr.svg", headers=headers)
+    assert invalid_rack.status_code in (404, 422)
+
+    foreign_product_qr = client.get(
+        f"/api/v1/seller/website/products/not-owned/qr.svg", headers=headers
+    )
+    assert foreign_product_qr.status_code == 404
