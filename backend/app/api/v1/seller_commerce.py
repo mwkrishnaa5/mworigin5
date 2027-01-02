@@ -325,6 +325,7 @@ def _shiprocket_order_payload(db: Session, order: Order) -> tuple[dict, list[dic
             "payment_status": order.payment_status,
             "payment_method": order.payment_method,
             "subtotal_rupees": round(order.subtotal_paise / 100, 2),
+            "total_rupees": round(order.total_paise / 100, 2),
         },
         items,
     )
