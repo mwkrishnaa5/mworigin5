@@ -1,0 +1,64 @@
+from app.core.config import settings
+from app.services import shiprocket
+
+
+def test_shiprocket_adapter_authenticates_and_creates_order(monkeypatch):
+    settings.shiprocket_email = "merchant@example.com"
+    settings.shiprocket_password = "test-password"
+    settings.shiprocket_base_url = "https://api.shiprocket.test/v1/external"
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        if url.endswith("/auth/login"):
+            return Response({"token": "short-lived-token"})
+        return Response({"shipment_id": 12345})
+
+    def fake_request(method, url, **kwargs):
+        calls.append((url, kwargs))
+        return Response({"shipment_id": 12345})
+
+    monkeypatch.setattr(shiprocket.httpx, "post", fake_post)
+    monkeypatch.setattr(shiprocket.httpx, "request", fake_request)
+    result = shiprocket.create_shipment(
+        {
+            "number": "MWO-TEST-1",
+            "order_date": "2027-01-02T12:00:00+00:00",
+            "customer_name": "Test Buyer",
+            "address": "12 Market Road",
+            "city": "Hyderabad",
+            "state": "Telangana",
+            "pincode": "500001",
+            "email": "buyer@example.com",
+            "phone": "9999999999",
+            "payment_status": "paid",
+            "subtotal_rupees": 500.0,
+        },
+        [{"name": "Test product", "sku": "SKU-1", "units": 1, "selling_price": 500.0}],
+    )
+    assert result["shipment_id"] == 12345
+    assert calls[0][0].endswith("/auth/login")
+    assert calls[1][1]["headers"]["Authorization"] == "Bearer short-lived-token"
+    assert calls[1][1]["json"]["payment_method"] == "Prepaid"
+
+
+def test_shiprocket_requires_credentials(monkeypatch):
+    settings.shiprocket_email = ""
+    settings.shiprocket_password = ""
+    from app.core.errors import ServiceUnavailable
+
+    try:
+        shiprocket.track_awb("AWB-1")
+        assert False, "expected provider configuration failure"
+    except ServiceUnavailable:
+        pass
