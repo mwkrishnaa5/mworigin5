@@ -1,5 +1,6 @@
 import csv
 import io
+import httpx
 import math
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -8,8 +9,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.config import settings
 from app.core.deps import CurrentSeller, CurrentUser
-from app.core.errors import NotFound, ValidationError
+from app.core.errors import NotFound, ServiceUnavailable, ValidationError
 from app.core.utils import paginate, utcnow
 from app.models import InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product, SellerWebsite
 from app.schemas.models import (
@@ -175,6 +177,123 @@ def create_order_payment_link(
         "total_paise": order.total_paise,
         "payment_method": "upi",
     }
+
+
+@router.post("/orders/{order_id}/razorpay-order")
+def create_razorpay_order(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    """Create a Razorpay order; payment is not complete until a signed webhook arrives."""
+    order = _owned_order(db, seller.id, order_id)
+    if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        raise ServiceUnavailable("Razorpay is not configured for this environment")
+    if order.payment_status in ("paid", "refunded") or order.status in ("cancelled", "returned"):
+        raise ValidationError("This order is not eligible for payment")
+    if order.total_paise <= 0:
+        raise ValidationError("A payment requires an order total greater than zero")
+    if order.provider_order_id:
+        return {
+            "key_id": settings.razorpay_key_id,
+            "provider_order_id": order.provider_order_id,
+            "amount": order.total_paise,
+            "currency": "INR",
+            "order_number": order.number,
+        }
+    try:
+        response = httpx.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(settings.razorpay_key_id, settings.razorpay_key_secret),
+            json={
+                "amount": order.total_paise,
+                "currency": "INR",
+                "receipt": order.number,
+                "notes": {
+                    "mworigin_order_id": order.id,
+                    "mworigin_order_number": order.number,
+                    "seller_id": seller.id,
+                },
+            },
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ServiceUnavailable("Razorpay could not create the payment order") from exc
+    provider_order_id = str(data.get("id", ""))
+    if not provider_order_id or data.get("amount") != order.total_paise or data.get("currency") != "INR":
+        raise ServiceUnavailable("Razorpay returned an invalid payment order")
+    order.provider_order_id = provider_order_id
+    order.payment_method = "razorpay"
+    order.payment_status = "pending"
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="payment.provider_order_created",
+            actor_role="seller",
+            note="Razorpay payment order created; awaiting authenticated capture.",
+            meta={"provider": "razorpay", "provider_order_id": provider_order_id},
+        )
+    )
+    audit.record(
+        db, user, "order.razorpay_order_created", "order", order.id,
+        {"provider_order_id": provider_order_id, "amount_paise": order.total_paise},
+    )
+    db.commit()
+    return {
+        "key_id": settings.razorpay_key_id,
+        "provider_order_id": provider_order_id,
+        "amount": order.total_paise,
+        "currency": "INR",
+        "order_number": order.number,
+    }
+
+
+@router.post("/orders/{order_id}/refund")
+def refund_razorpay_order(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    """Issue a full refund through Razorpay; duplicate calls are blocked by order state."""
+    order = _owned_order(db, seller.id, order_id)
+    if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        raise ServiceUnavailable("Razorpay is not configured for this environment")
+    if order.payment_method != "razorpay" or order.payment_status != "paid" or not order.payment_reference:
+        raise ValidationError("Only a captured Razorpay payment can be refunded")
+    try:
+        response = httpx.post(
+            f"https://api.razorpay.com/v1/payments/{order.payment_reference}/refund",
+            auth=(settings.razorpay_key_id, settings.razorpay_key_secret),
+            json={"amount": order.total_paise, "speed": "normal"},
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ServiceUnavailable("Razorpay refund request failed; check provider status before retrying") from exc
+    refund_id = str(data.get("id", ""))
+    if not refund_id or data.get("amount") != order.total_paise:
+        raise ServiceUnavailable("Razorpay returned an invalid refund response")
+    order.payment_status = "refunded"
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="payment.refunded",
+            actor_role="seller",
+            note="Full refund accepted by Razorpay.",
+            meta={"provider": "razorpay", "refund_id": refund_id, "amount_paise": order.total_paise},
+        )
+    )
+    audit.record(
+        db, user, "order.razorpay_refunded", "order", order.id,
+        {"refund_id": refund_id, "amount_paise": order.total_paise},
+    )
+    db.commit()
+    return {"status": "refunded", "refund_id": refund_id, "amount_paise": order.total_paise}
 
 
 @router.post("/orders/{order_id}/package-photos", response_model=OrderOut)
