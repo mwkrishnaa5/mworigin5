@@ -16,22 +16,14 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     with op.batch_alter_table("enquiry_handoffs") as batch:
-        batch.add_column(
-            sa.Column(
-                "quotation_id",
-                sa.String(length=36),
-                sa.ForeignKey("quotations.id", ondelete="SET NULL"),
-                nullable=True,
-            )
+        batch.add_column(sa.Column("quotation_id", sa.String(length=36), nullable=True))
+        batch.create_foreign_key(
+            "fk_enquiry_handoffs_quotation_id", "quotations", ["quotation_id"], ["id"], ondelete="SET NULL"
         )
     with op.batch_alter_table("orders") as batch:
-        batch.add_column(
-            sa.Column(
-                "quotation_id",
-                sa.String(length=36),
-                sa.ForeignKey("quotations.id", ondelete="SET NULL"),
-                nullable=True,
-            )
+        batch.add_column(sa.Column("quotation_id", sa.String(length=36), nullable=True))
+        batch.create_foreign_key(
+            "fk_orders_quotation_id", "quotations", ["quotation_id"], ["id"], ondelete="SET NULL"
         )
         batch.add_column(
             sa.Column("tax_paise", sa.Integer(), nullable=False, server_default="0")
@@ -42,7 +34,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_orders_quotation", table_name="orders")
     with op.batch_alter_table("orders") as batch:
+        batch.drop_constraint("fk_orders_quotation_id", type_="foreignkey")
         batch.drop_column("tax_paise")
         batch.drop_column("quotation_id")
     with op.batch_alter_table("enquiry_handoffs") as batch:
+        batch.drop_constraint("fk_enquiry_handoffs_quotation_id", type_="foreignkey")
         batch.drop_column("quotation_id")
