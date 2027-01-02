@@ -137,3 +137,35 @@ The current branch now contains provider-facing code in addition to the original
 - Run complete backend tests, SQLite and PostgreSQL migration upgrade/downgrade, frontend build, browser E2E, security review and backup/restore drills. No green result is claimed until CI reports it for the latest branch head.
 - Live operation requires real provider credentials, approved templates, correct pickup configuration, provider-side webhook registration and a staging settlement/shipment test.
 
+
+
+## Provider and statutory implementation addendum (2027-01-02)
+
+### Razorpay customer checkout and refunds
+- Public order tracking can create a Razorpay order using the unguessable public order token and open Razorpay Checkout in the browser.
+- The browser callback is informational only. The order becomes paid only after the signed `payment.captured` webhook is reconciled against provider order ID, INR amount and payment ID.
+- Full refund requests now remain `refund_pending`; only a signed, idempotent `refund.processed` callback with matching payment, refund ID and amount changes the order to `refunded`.
+- Provider credentials, webhook secret, sandbox keys and a reachable callback URL must be supplied to validate actual sandbox capture/refund settlement. A mocked HTTP test is not a sandbox settlement.
+
+### WhatsApp CRM inbox
+- Signed inbound Cloud API callbacks are mapped by seller phone-number ID to seller-scoped CRM customers and conversations.
+- CRM endpoints support listing conversations, assigning the current seller, marking unread count as read and sending free-form replies. Meta enforces the customer-service window; outside it, approved templates are required.
+- A verification endpoint queries Meta phone registration state and the WABA template list and returns approved templates. This is a live provider check and requires seller credentials with the relevant permissions.
+- App review, business verification, phone registration, webhook subscriptions, approved templates, opt-in records and live delivery remain external account prerequisites. The repository cannot approve a Meta business or template.
+
+### Courier integrations
+- Delhivery booking, waybill tracking and HMAC-authenticated callback ingestion have been added. Configure `DELHIVERY_API_TOKEN`, `DELHIVERY_BASE_URL` and `DELHIVERY_WEBHOOK_SECRET`; set a real pickup location at booking.
+- Shiprocket credentials can now be encrypted per seller in the seller Shiprocket connection API, including pickup location. Existing global credentials remain as a backwards-compatible fallback for unconfigured sellers.
+- Provider-specific live booking, label retrieval, return workflows, callback payload certification and carrier account verification still require active Shiprocket/Delhivery accounts. Delhivery return pickup and label retrieval are not implemented in this batch.
+
+### GST and credit notes
+- Product records already carry seller-maintained HSN and GST-rate fields. New order-line snapshots retain HSN/SAC, GST rate and calculated tax in paise; non-quotation checkouts calculate tax from the product's configured rate.
+- Quotation checkouts preserve the quotation's fixed tax total and allocate it across lines for invoice presentation.
+- Invoice output now includes HSN/SAC, GST rate and per-line tax values, supplier GSTIN, invoice/order number, date, place of supply, tax split and a reverse-charge declaration.
+- Sellers can issue seller-scoped credit notes against paid invoices, with cumulative credit limited to the original invoice total and a printable credit-note document.
+- This is not a legal certification of GST compliance. HSN/SAC classification and rates must be verified against the applicable GST schedule; invoice series, recipient registration details, place-of-supply rules, e-invoice IRN/QR requirements, e-way bill applicability, debit/credit note reporting and GSTR filing need a qualified GST review. No automatic government GSTN rate lookup is represented as implemented.
+
+### Production verification boundaries
+- New Alembic revisions extend the provider ledger with refund identity, WhatsApp conversation assignment, HSN/SAC order-line snapshots and credit notes. CI is configured to run SQLite and PostgreSQL migration checks, but only a green run for the exact PR head is acceptance evidence.
+- Live payment, Meta, courier and backup/restore acceptance must be recorded against staging accounts and infrastructure. Mocked adapter tests do not prove external service connectivity.
+- Do not store provider secrets in logs, issue invoices before payment reconciliation, or treat seller-reported shipping status as carrier evidence.
