@@ -43,7 +43,7 @@ This change extends the existing seller website, enquiry, order, UPI and trackin
 
 - **UPI is direct seller-to-customer payment, not a payment gateway.** The generated UPI intent opens PhonePe/another UPI app. The customer enters the UTR/reference; the seller must independently reconcile the transaction and confirm it. A submitted reference is not proof of payment. There is no PhonePe/Razorpay webhook or automatic payment capture in this change.
 - WhatsApp actions open a pre-filled `wa.me` message. The seller must press Send. WhatsApp Cloud API automated sending is not implemented.
-- The current shop cart uses browser local storage. It survives navigation and browser restarts on the same device/browser, but is not yet a server-synced cross-device cart.
+- Storefront carts now sync to the server, keyed by a random guest cart token and merged into the signed-in customer account cart. Browser local storage remains an offline fallback. Guest carts can be resumed on another device only if the guest token is carried over; signed-in customer carts are account-synchronised.
 - Seller-generated enquiry checkout links use the current published catalogue prices. They do not yet bind a custom quotation's line-price, tax and freight snapshots into the checkout. If a negotiated quote differs from catalogue pricing, the seller must not send this link as a final-price checkout until that quote-pricing integration is completed.
 - Existing courier name, AWB/tracking number and tracking URL are seller-entered. Automatic courier booking and carrier webhooks still require carrier integrations and credentials.
 - Shop, rack and product QR identities and scan-to-order attribution are implemented in this branch. Geofenced 100m experiences are not implemented. Attribution is not payment verification.
@@ -63,7 +63,7 @@ CI validates code and migration compatibility, not live provider credentials, pr
 ## Required follow-up for full production automation
 
 1. Implement quotation snapshot checkout (line price, tax, shipping, expiry and accepted quote identity).
-2. Implement server-side customer cart sync across devices, with guest-cart ownership/merge rules and authenticated account isolation.
+2. Complete cart concurrency/race testing and stale-cart cleanup; server persistence and guest-to-account migration are implemented.
 3. Integrate an authorized payment provider / merchant setup with signed webhook verification, replay protection, idempotency and settlement reconciliation before claiming automatic payment verification.
 4. Integrate WhatsApp Cloud API with opt-in/template rules, delivery status and failure handling if automatic messages are required.
 5. Integrate courier APIs/webhooks and test tracking event authenticity, shipment creation, cancellation and return flows.
@@ -88,3 +88,13 @@ CI validates code and migration compatibility, not live provider credentials, pr
 - Added a regression test covering enquiry/quotation history and cross-seller denial.
 - This timeline does not yet merge ambiguous duplicate identities across different phone/email values or ingest WhatsApp Cloud API conversations. Those remain separate work.
 - Latest CRM and QR analytics changes require a green CI run before acceptance.
+
+
+## Persistent cart follow-up — 2027-01-02
+
+- Added `site_carts` persistence with website/seller ownership, hashed guest/account cart identity, expiry and JSON line snapshots.
+- Added public GET/PUT/DELETE cart endpoints. Product IDs are validated against the published seller's active catalogue; invalid products and quantities are rejected.
+- Guest cart identity is hashed before storage. When a customer signs in, their guest cart can be adopted into their account cart; the account cart is then shared across devices.
+- Updated the storefront cart hook to hydrate from the API, debounce server writes, and retain local storage as an offline fallback.
+- Added regression coverage for guest persistence and guest-to-account adoption.
+- Cart concurrency, multi-tab race behavior and expiry cleanup still require test/operational validation.
