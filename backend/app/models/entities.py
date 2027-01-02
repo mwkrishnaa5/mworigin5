@@ -1414,6 +1414,25 @@ class OrderEvent(Base):
     __table_args__ = (Index("ix_order_events_order", "order_id", "created_at"),)
 
 
+class CreditNote(Base):
+    __tablename__ = "credit_notes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    number: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    tax_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="issued")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_credit_notes_seller_order", "seller_id", "order_id", "created_at"),
+    )
+
+
 class OrderComplaint(Base, TimestampMixin):
     __tablename__ = "order_complaints"
 
