@@ -68,6 +68,7 @@ def create_shipment(order: dict, items: list[dict], pickup_location: str = "Prim
         "order_items": items,
         "payment_method": "Prepaid" if order["payment_status"] == "paid" else "COD",
         "sub_total": order["subtotal_rupees"],
+        "cod_amount": order["subtotal_rupees"] if order["payment_status"] != "paid" else 0,
         "length": 10,
         "breadth": 10,
         "height": 10,
