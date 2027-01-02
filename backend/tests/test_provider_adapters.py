@@ -106,3 +106,58 @@ def test_delhivery_booking_and_tracking_adapter(monkeypatch):
     assert calls[0][1]["headers"]["Authorization"] == "Token delhivery-test-token"
     tracked = delhivery.track_shipment("DLV123456")
     assert tracked["status"] == "In Transit"
+
+
+
+def test_delhivery_reverse_pickup_and_label(monkeypatch):
+    from app.services import delhivery
+
+    monkeypatch.setattr(settings, "delhivery_api_token", "delhivery-test-token")
+    calls = []
+
+    class Response:
+        headers = {"content-type": "application/json"}
+        content = b""
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response({"packages": [{"waybill": "DLVRETURN123"}]})
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response({"url": "https://labels.delhivery.test/DLVRETURN123.pdf"})
+
+    monkeypatch.setattr(delhivery.httpx, "post", fake_post)
+    monkeypatch.setattr(delhivery.httpx, "get", fake_get)
+    returned = delhivery.create_return_shipment(
+        {
+            "number": "MWO-DEL-2", "customer_name": "Buyer",
+            "address": "12 Market Road", "city": "Hyderabad",
+            "state": "Telangana", "pincode": "500001", "phone": "9999999999",
+            "total_rupees": 500,
+        },
+        [{"name": "Test item", "units": 1}],
+        "Primary",
+        {
+            "name": "Seller Shop", "address": "Seller Road", "city": "Hyderabad",
+            "state": "Telangana", "pincode": "500002", "phone": "8888888888",
+        },
+        "Damaged item",
+    )
+    assert returned["waybill"] == "DLVRETURN123"
+    payload = calls[0][1]["data"]["data"]
+    assert '"payment_mode": "Pickup"' in payload
+    assert '"return_pin": "500002"' in payload
+
+    label = delhivery.get_shipping_label("DLVRETURN123")
+    assert label["label_url"] == "https://labels.delhivery.test/DLVRETURN123.pdf"
+    assert calls[1][1]["params"] == {"wbns": "DLVRETURN123", "pdf": "True"}
