@@ -762,3 +762,16 @@ def test_order_records_recent_rack_qr_attribution(client):
     assert attribution["scan_source"] == "rack_scan"
     assert attribution["rack_code"] == "A-12"
     assert attribution["scanned_product_id"] == ""
+
+    analytics = client.get(
+        "/api/v1/seller/website/analytics/rack-sales?days=30",
+        headers=seller_headers,
+    )
+    assert analytics.status_code == 200, analytics.text
+    sales = analytics.json()
+    assert sales["total_attributed_orders"] == 1
+    assert sales["racks"][0] == {
+        "rack_code": "A-12",
+        "orders": 1,
+        "sales_paise": product["price_paise"] * 2,
+    }
