@@ -1645,6 +1645,8 @@ class WhatsAppConnectionIn(BaseModel):
     phone: str = Field(min_length=6, max_length=20)
     mode: Literal["click_to_chat", "cloud_api"] = "click_to_chat"
     provider_waba_id: str = Field(default="", max_length=80)
+    provider_phone_number_id: str = Field(default="", max_length=80)
+    access_token: str = Field(default="", max_length=2048)
 
     @field_validator("mode")
     @classmethod
