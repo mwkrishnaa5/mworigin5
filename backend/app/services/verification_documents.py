@@ -17,6 +17,28 @@ def save_verification_proof(upload: UploadFile, seller_id: str) -> str:
         raise ValidationError("Invalid seller")
     data, content_type = read_image_upload(upload)
     name = f"{seller_id}/{secrets.token_hex(16)}{ALLOWED[content_type]}"
+    private_bucket = settings.s3_private_bucket or settings.s3_bucket
+    if settings.s3_endpoint and private_bucket and settings.s3_access_key and settings.s3_secret_key:
+        import boto3
+        from botocore.config import Config
+
+        client = boto3.client(
+            "s3",
+            endpoint_url=settings.s3_endpoint,
+            region_name=settings.s3_region,
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
+            config=Config(s3={"addressing_style": "path"}),
+        )
+        client.put_object(
+            Bucket=private_bucket,
+            Key=f"proofs/{name}",
+            Body=data,
+            ContentType=content_type,
+            CacheControl="private, no-store",
+        )
+        return f"{settings.s3_endpoint.rstrip('/')}/{private_bucket}/proofs/{name}"
+
     target = Path(settings.upload_dir) / "proofs" / name
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
@@ -122,7 +144,7 @@ def _s3_proof_key(path: str) -> str:
     ):
         raise NotFound("Verification document not found")
     if endpoint:
-        prefix = f"{endpoint.path.rstrip('/')}/{settings.s3_bucket}/"
+        prefix = f"{endpoint.path.rstrip('/')}/{settings.s3_private_bucket or settings.s3_bucket}/"
         if (
             parsed.scheme != endpoint.scheme
             or parsed.netloc != endpoint.netloc
@@ -131,7 +153,7 @@ def _s3_proof_key(path: str) -> str:
             raise NotFound("Verification document not found")
         key = parsed.path.removeprefix(prefix)
     else:
-        expected_host = f"{settings.s3_bucket}.s3.{settings.s3_region}.amazonaws.com"
+        expected_host = f"{settings.s3_private_bucket or settings.s3_bucket}.s3.{settings.s3_region}.amazonaws.com"
         if parsed.netloc != expected_host:
             raise NotFound("Verification document not found")
         key = parsed.path.removeprefix("/")
@@ -144,6 +166,7 @@ def _read_s3_proof(path: str) -> tuple[bytes, str, str]:
         raise NotFound("Verification document not found")
     key = _s3_proof_key(path)
     import boto3
+    from botocore.config import Config
     from botocore.exceptions import ClientError
 
     client = boto3.client(
@@ -152,9 +175,10 @@ def _read_s3_proof(path: str) -> tuple[bytes, str, str]:
         region_name=settings.s3_region,
         aws_access_key_id=settings.s3_access_key,
         aws_secret_access_key=settings.s3_secret_key,
+        config=Config(s3={"addressing_style": "path"}),
     )
     try:
-        result = client.get_object(Bucket=settings.s3_bucket, Key=key)
+        result = client.get_object(Bucket=settings.s3_private_bucket or settings.s3_bucket, Key=key)
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
             raise NotFound("Verification document not found") from exc
