@@ -21,6 +21,8 @@ export default function SiteOrderTracking() {
   const [paymentReference, setPaymentReference] = useState('')
   const [paymentBusy, setPaymentBusy] = useState(false)
   const [paymentError, setPaymentError] = useState('')
+  const [razorpayBusy, setRazorpayBusy] = useState(false)
+  const [razorpayMessage, setRazorpayMessage] = useState('')
   const [complaintCategory, setComplaintCategory] = useState<OrderComplaint['category']>('damaged')
   const [complaintDescription, setComplaintDescription] = useState('')
   const [complaintFiles, setComplaintFiles] = useState<File[]>([])
@@ -49,6 +51,53 @@ export default function SiteOrderTracking() {
       setWarrantyError(err instanceof Error ? err.message : 'Could not register warranty')
     } finally {
       setWarrantyBusy(false)
+    }
+  }
+
+  async function startRazorpayCheckout() {
+    setRazorpayBusy(true)
+    setPaymentError('')
+    setRazorpayMessage('')
+    try {
+      const checkout = await api.post<{
+        key_id: string
+        provider_order_id: string
+        amount: number
+        currency: string
+        order_number: string
+      }>(`/public/orders/${token}/razorpay-order`)
+      if (!window.Razorpay) {
+        await new Promise<void>((resolve, reject) => {
+          const script = document.createElement('script')
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+          script.async = true
+          script.onload = () => resolve()
+          script.onerror = () => reject(new Error('Razorpay Checkout could not be loaded'))
+          document.head.appendChild(script)
+        })
+      }
+      if (!window.Razorpay) throw new Error('Razorpay Checkout is unavailable')
+      const modal = new window.Razorpay({
+        key: checkout.key_id,
+        amount: checkout.amount,
+        currency: checkout.currency,
+        name: 'MWOrigin seller checkout',
+        description: `Order ${checkout.order_number}`,
+        order_id: checkout.provider_order_id,
+        prefill: { name: data?.order.customer_name, email: data?.order.customer_email, contact: data?.order.customer_phone },
+        notes: { mworigin_order_number: checkout.order_number },
+        theme: { color: '#143c6b' },
+        handler: () => {
+          setRazorpayMessage('Payment submitted. MWOrigin will update this order after Razorpay confirms the capture through its secure webhook.')
+          void reloadOrder()
+        },
+        modal: { ondismiss: () => setRazorpayBusy(false) },
+      })
+      modal.open()
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : 'Could not start Razorpay checkout')
+    } finally {
+      setRazorpayBusy(false)
     }
   }
 
@@ -402,6 +451,15 @@ export default function SiteOrderTracking() {
                   Payment is handled directly with the seller. Your order remains unpaid until the seller reconciles and confirms it; Mworigin does not collect or verify payments.
                   {order.payment_status === 'verification_pending' ? ' Your transaction reference is awaiting seller review.' : ''}
                 </div>
+                {order.payment_method === 'razorpay' ? (
+                  <div className="stack mt-2">
+                    <button type="button" className="btn btn-primary" disabled={razorpayBusy || order.payment_status === 'refund_pending'} onClick={() => void startRazorpayCheckout()}>
+                      {razorpayBusy ? 'Opening secure checkout…' : 'Pay securely with Razorpay'}
+                    </button>
+                    {razorpayMessage ? <p className="small">{razorpayMessage}</p> : null}
+                    <p className="small muted">Payment is confirmed only after the authenticated Razorpay server callback. Do not pay again if your bank or Razorpay shows a completed payment; refresh this page first.</p>
+                  </div>
+                ) : null}
                 <form className="stack mt-2" onSubmit={(event) => void submitPaymentReference(event)}>
                   <label className="small">UPI / payment transaction reference
                     <input
