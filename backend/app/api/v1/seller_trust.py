@@ -1,4 +1,5 @@
 import hashlib
+import json
 import secrets
 
 from cryptography.fernet import Fernet
@@ -436,6 +437,71 @@ def disconnect_whatsapp(seller: CurrentSeller, user: CurrentUser, db: Session = 
     audit.record(db, user, "whatsapp.connection_disabled", "seller", seller.id)
     db.commit()
     return MessageOut(message="WhatsApp connection disabled")
+
+
+@router.get("/shiprocket-connection")
+def shiprocket_connection(seller: CurrentSeller, db: Session = Depends(get_db)):
+    row = db.query(IntegrationConnection).filter(
+        IntegrationConnection.seller_id == seller.id,
+        IntegrationConnection.provider == "shiprocket",
+    ).first()
+    return {
+        "configured": bool(row and row.status == "configured" and (row.config or {}).get("credentials_encrypted")),
+        "pickup_location": str((row.config or {}).get("pickup_location", "Primary")) if row else "Primary",
+        "status": row.status if row else "not_configured",
+    }
+
+
+@router.post("/shiprocket-connection")
+def save_shiprocket_connection(
+    payload: dict,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    email = str(payload.get("email", "")).strip()
+    password = str(payload.get("password", ""))
+    pickup_location = str(payload.get("pickup_location", "Primary")).strip()
+    if not email or len(email) > 255 or not password or len(password) > 1024:
+        raise ValidationError("Shiprocket account email and password are required")
+    if not pickup_location or len(pickup_location) > 100:
+        raise ValidationError("Enter a valid Shiprocket pickup location")
+    if not settings.business_data_encryption_key:
+        raise ValidationError("BUSINESS_DATA_ENCRYPTION_KEY is required for seller Shiprocket credentials")
+    encrypted = Fernet(settings.business_data_encryption_key.encode()).encrypt(
+        json.dumps({"email": email, "password": password}).encode()
+    ).decode()
+    row = db.query(IntegrationConnection).filter(
+        IntegrationConnection.seller_id == seller.id,
+        IntegrationConnection.provider == "shiprocket",
+    ).first()
+    if not row:
+        row = IntegrationConnection(
+            seller_id=seller.id, provider="shiprocket", name="Seller Shiprocket account",
+        )
+        db.add(row)
+    row.name = "Seller Shiprocket account"
+    row.status = "configured"
+    row.sync_status = "idle"
+    row.config = {"credentials_encrypted": encrypted, "pickup_location": pickup_location}
+    audit.record(db, user, "shiprocket.connection_configured", "seller", seller.id,
+                 {"pickup_location": pickup_location})
+    db.commit()
+    return {"configured": True, "pickup_location": pickup_location, "status": "configured"}
+
+
+@router.delete("/shiprocket-connection")
+def disconnect_shiprocket(seller: CurrentSeller, user: CurrentUser, db: Session = Depends(get_db)):
+    row = db.query(IntegrationConnection).filter(
+        IntegrationConnection.seller_id == seller.id,
+        IntegrationConnection.provider == "shiprocket",
+    ).first()
+    if row:
+        row.status = "disabled"
+        row.config = {}
+    audit.record(db, user, "shiprocket.connection_disabled", "seller", seller.id)
+    db.commit()
+    return MessageOut(message="Shiprocket account disconnected")
 
 
 @router.get("/integration-leads", response_model=list[LeadOut])
