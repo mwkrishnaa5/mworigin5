@@ -10,7 +10,7 @@ from app.core.db import get_db
 from app.core.deps import CurrentUser, OptionalUser
 from app.core.errors import Forbidden, NotFound, ValidationError
 from app.core.utils import paginate
-from app.models import Order, OrderComplaint, OrderEvent, Product, ProductImage, SellerWebsite, SiteCart
+from app.models import Order, OrderComplaint, OrderEvent, Product, ProductImage, Quotation, SellerWebsite, SiteCart
 from app.schemas.models import (
     HandoffItemOut,
     OrderComplaintOut,
@@ -198,9 +198,11 @@ def checkout(
     items = []
     if handoff and product_id:
         raise ValidationError("Use either an enquiry handoff or a product checkout link")
+    quotation = None
     if handoff:
         _handoff, _enquiry, raw_items = checkout_from_handoff(db, website, handoff)
         items = [HandoffItemOut(**row) for row in raw_items]
+        quotation = db.get(Quotation, _handoff.quotation_id) if _handoff.quotation_id else None
     elif product_id:
         if website.mode != "minuteway" or not website.accept_orders:
             raise ValidationError("This website is not accepting product checkout orders")
@@ -243,6 +245,11 @@ def checkout(
         items=items,
         handoff_token=handoff,
         accept_orders=website.accept_orders,
+        quotation_id=quotation.id if quotation else None,
+        quotation_subtotal_paise=quotation.subtotal_paise if quotation else None,
+        quotation_tax_paise=quotation.tax_paise if quotation else 0,
+        quotation_shipping_paise=quotation.shipping_paise if quotation else 0,
+        quotation_total_paise=quotation.total_paise if quotation else None,
     )
 
 
