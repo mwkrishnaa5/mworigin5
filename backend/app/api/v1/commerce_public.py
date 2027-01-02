@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import math
 import httpx
 from datetime import datetime, timedelta, timezone
@@ -553,6 +554,69 @@ def create_public_razorpay_order(token: str, db: Session = Depends(get_db)):
     db.commit()
     return {"key_id": settings.razorpay_key_id, "provider_order_id": provider_order_id,
             "amount": order.total_paise, "currency": "INR", "order_number": order.number}
+
+
+@router.post("/webhooks/delhivery")
+async def delhivery_webhook(request: Request, db: Session = Depends(get_db)):
+    """Accept only signed Delhivery tracking callbacks and persist each event once."""
+    raw_body = await request.body()
+    secret = settings.delhivery_webhook_secret
+    signature = request.headers.get("x-delhivery-signature", "").removeprefix("sha256=").strip()
+    if not secret or not signature:
+        raise Forbidden("Delhivery callback authentication is not configured")
+    expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise Forbidden("Invalid Delhivery callback signature")
+    try:
+        payload = await request.json()
+    except ValueError as exc:
+        raise ValidationError("Invalid Delhivery callback JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValidationError("Invalid Delhivery callback payload")
+    waybill = str(payload.get("waybill") or payload.get("awb") or "").strip()[:80]
+    status_text = str(payload.get("status") or payload.get("Status") or "").strip()[:120]
+    if not waybill or not status_text:
+        raise ValidationError("Delhivery callback requires waybill and status")
+    event_id = request.headers.get("x-delhivery-event-id", "").strip()
+    event_id = (event_id or hashlib.sha256(raw_body).hexdigest())[:160]
+    order = db.query(Order).filter(
+        Order.courier == "Delhivery", Order.tracking_number == waybill
+    ).with_for_update().first()
+    record = ProviderWebhookEvent(
+        provider="delhivery", provider_event_id=event_id,
+        event_type="shipment.status", payload={
+            "waybill": waybill, "status": status_text,
+            "status_date": str(payload.get("status_date") or payload.get("StatusDateTime") or "")[:50],
+        },
+        order_id=order.id if order else None, status="received",
+    )
+    db.add(record)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return {"received": True, "duplicate": True}
+    if not order:
+        record.status = "unmatched"
+        record.error = "No order matches the Delhivery waybill"
+    else:
+        normalized = status_text.casefold()
+        mapped = "delivered" if "deliver" in normalized else (
+            "shipped" if any(term in normalized for term in ("transit", "dispatch", "pickup", "manifest")) else ""
+        )
+        if mapped and order.status not in ("cancelled", "returned") and order.status != mapped:
+            order.status = mapped
+            if mapped == "delivered":
+                order.delivered_at = datetime.now(timezone.utc)
+            db.add(OrderEvent(
+                order_id=order.id, event_type=f"shipment.{mapped}", actor_role="system",
+                note=f"Authenticated Delhivery callback: {status_text}",
+                meta={"provider": "delhivery", "waybill": waybill},
+            ))
+        record.status = "processed"
+    record.processed_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"received": True, "processed": record.status == "processed"}
 
 
 @router.post("/webhooks/razorpay")
