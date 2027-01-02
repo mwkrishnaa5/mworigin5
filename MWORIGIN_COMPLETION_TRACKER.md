@@ -1,6 +1,6 @@
 # MWOrigin Completion Tracker
 
-**Updated:** 2026-12-31
+**Updated:** 2027-01-02
 **Branch:** `main`
 **Use with:** [Next Agent Handover](MWORIGIN_NEXT_AGENT_HANDOVER.md), [Defect Inventory](MWORIGIN_COMPLETE_DEFECT_INVENTORY.md), and [Production Release Plan](docs/PRODUCTION_RELEASE_PLAN.md).
 
@@ -29,7 +29,7 @@ Statuses describe repository evidence, not live production deployment.
 | PRIV-02 | Blocked | Unified analytics/AdSense | Legal/product/external approval required | Do not add visitor tracking or enable AdSense until purpose, consent, retention/deletion, publisher and policy requirements are approved. |
 | UX-01 | Medium | Bundle/accessibility | Partial | Investigate the latest 836.51 kB minified JS chunk using measured code splitting; test responsive, keyboard and accessibility paths. |
 
-| CS-01 | High | Connected Shop Commerce | Feature branch CI passed; production rollout pending | Shop QR SVG, seller enquiry checkout handoff, seller UPI payment-link action, customer UTR submission, seller reconciliation, invoice gating and WhatsApp invoice/tracking share are coded. CI #34: 144 backend tests passed; frontend tests/type-check/build passed; SQLite and PostgreSQL 16 migration checks passed. Known gaps: custom quotation snapshot pricing, server-synced cart, automatic gateway webhook, WhatsApp Cloud API, carrier webhooks and rack/product QR. See `docs/CONNECTED_SHOP_COMMERCE_IMPLEMENTATION.md`. |
+| CS-01 | High | Connected Shop Commerce | Partial; latest QR attribution CI pending; production rollout pending | Existing shop/product/rack QR, enquiry handoff, UPI link and manual reconciliation remain. Latest branch adds recent visitor QR-to-order attribution, rack/product attributed order-value API and seller Website UI; regression tests were added but latest commits have no returned CI run. Still pending: server-synced cart, quotation-specific price/tax/freight snapshots, full CRM timeline, automated payment gateway webhooks, WhatsApp Cloud API, courier APIs/webhooks, and full security/browser/production acceptance. Order value is not payment evidence. See `docs/CONNECTED_SHOP_COMMERCE_IMPLEMENTATION.md`. |
 
 ## Latest local verification
 
