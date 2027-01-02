@@ -372,7 +372,7 @@ def create_quotation_checkout_link(
         raise ValidationError("Publish an MWOrigin storefront with orders enabled before sending a quotation checkout link")
 
     token = secrets.token_urlsafe(24)
-    expires_at = min(utcnow() + timedelta(hours=24), quotation.valid_until) if quotation.valid_until else utcnow() + timedelta(hours=24)
+    expires_at = min(utcnow() + timedelta(hours=24), quotation.valid_until.replace(tzinfo=timezone.utc)) if quotation.valid_until else utcnow() + timedelta(hours=24)
     db.add(
         EnquiryHandoff(
             token=token,
