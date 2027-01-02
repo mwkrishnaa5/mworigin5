@@ -1359,6 +1359,43 @@ def test_shiprocket_account_credentials_are_encrypted_per_seller(client, monkeyp
         assert password == "private-shiprocket-password"
 
 
+def test_delhivery_signed_callback_updates_order_once(client, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from app.core.config import settings
+    from app.core.db import SessionLocal
+    from app.models import Order
+
+    _seller_user, seller_headers, product = setup_shop(client, slug="delhivery-callback-shop")
+    placed = client.post(
+        "/api/v1/public/sites/delhivery-callback-shop/orders",
+        json=order_payload(product["id"], quantity=1),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order_id = placed.json()["order"]["id"]
+    with SessionLocal() as db:
+        row = db.get(Order, order_id)
+        row.courier = "Delhivery"
+        row.tracking_number = "DLV-TEST-1"
+        row.status = "shipped"
+        db.commit()
+    monkeypatch.setattr(settings, "delhivery_webhook_secret", "delhivery-webhook-secret")
+    payload = {"waybill": "DLV-TEST-1", "status": "Delivered", "status_date": "2027-01-02T10:00:00Z"}
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    signature = hmac.new(b"delhivery-webhook-secret", raw, hashlib.sha256).hexdigest()
+    headers = {"x-delhivery-signature": signature, "x-delhivery-event-id": "delhivery-event-1"}
+    callback = client.post("/api/v1/webhooks/delhivery", content=raw, headers=headers)
+    assert callback.status_code == 200, callback.text
+    assert callback.json()["processed"] is True
+    duplicate = client.post("/api/v1/webhooks/delhivery", content=raw, headers=headers)
+    assert duplicate.status_code == 200
+    assert duplicate.json()["duplicate"] is True
+    with SessionLocal() as db:
+        assert db.get(Order, order_id).status == "delivered"
+
+
 def test_invoice_shows_gstin_and_splits_intra_and_inter_state_tax(client):
     from app.core.db import SessionLocal
     from app.models import Order, Seller
