@@ -57,8 +57,6 @@ class Settings(BaseSettings):
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
-    whatsapp_access_token: str = ""
-    whatsapp_phone_number_id: str = ""
     whatsapp_verify_token: str = ""
     whatsapp_graph_version: str = "v22.0"
     shiprocket_email: str = ""
