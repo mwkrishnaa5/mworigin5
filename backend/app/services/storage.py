@@ -31,6 +31,7 @@ def save_image(upload: UploadFile, folder: str = "products") -> str:
 
     if _s3_enabled():
         import boto3
+        from botocore.config import Config
 
         client = boto3.client(
             "s3",
@@ -38,6 +39,7 @@ def save_image(upload: UploadFile, folder: str = "products") -> str:
             region_name=settings.s3_region,
             aws_access_key_id=settings.s3_access_key,
             aws_secret_access_key=settings.s3_secret_key,
+            config=Config(s3={"addressing_style": "path"}),
         )
         client.put_object(
             Bucket=settings.s3_bucket,
