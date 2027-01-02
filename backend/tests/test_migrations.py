@@ -10,4 +10,4 @@ def test_migration_graph_has_one_head() -> None:
     config.set_main_option("script_location", str(backend_dir / "alembic"))
 
     heads = ScriptDirectory.from_config(config).get_heads()
-    assert heads == ["provider004"]
+    assert heads == ["provider005"]
