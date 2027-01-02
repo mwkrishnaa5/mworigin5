@@ -480,7 +480,15 @@ def create_shiprocket_return(
     from app.services import shiprocket
 
     order_data, item_data = _shiprocket_order_payload(db, order)
-    result = shiprocket.create_return(order_data, item_data, pickup_location, db=db, seller_id=seller.id)
+    connection = db.query(IntegrationConnection).filter(
+        IntegrationConnection.seller_id == seller.id,
+        IntegrationConnection.provider == "shiprocket",
+        IntegrationConnection.status == "configured",
+    ).first()
+    pickup_location = str((connection.config or {}).get("pickup_location", "Primary")) if connection else "Primary"
+    result = shiprocket.create_return(
+        order_data, item_data, pickup_location, db=db, seller_id=seller.id
+    )
     return_id = str(result.get("order_id") or result.get("shipment_id") or (result.get("data") or {}).get("order_id") or "")
     if not return_id:
         raise ServiceUnavailable("Shiprocket did not return a return-shipment reference")
