@@ -21,6 +21,7 @@ export default function SellerEnquiryDetail() {
   const [actionInfo, setActionInfo] = useState('')
   const [busy, setBusy] = useState(false)
   const [checkoutShareUrl, setCheckoutShareUrl] = useState('')
+  const [quotationId, setQuotationId] = useState('')
 
   async function updateStatus(status: string) {
     setBusy(true)
@@ -41,16 +42,44 @@ export default function SellerEnquiryDetail() {
     setBusy(true)
     setActionError('')
     try {
-      await api.post(`/seller/enquiries/${id}/quote`, {
+      const created = await api.post<{ id: string }>(`/seller/enquiries/${id}/quote`, {
         message: quote.message,
         tax_paise: Math.round(Number(quote.tax || 0) * 100),
         shipping_paise: Math.round(Number(quote.shipping || 0) * 100),
         valid_days: Number(quote.valid_days || 7),
       })
+      setQuotationId(created.id)
       await reload()
       setActionInfo('Quotation sent to the buyer.')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not send quotation')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createQuotationCheckoutLink() {
+    const activeQuotationId = quotationId || data?.quotation?.id
+    if (!activeQuotationId) {
+      setActionError('Send a quotation before creating its fixed-price checkout link.')
+      return
+    }
+    setBusy(true)
+    setActionError('')
+    setCheckoutShareUrl('')
+    try {
+      const result = await api.post<{ token: string; url: string; expires_at: string }>(
+        `/seller/enquiries/${id}/quotations/${activeQuotationId}/checkout-link`,
+      )
+      const checkoutUrl = new URL(result.url, window.location.origin).toString()
+      const total = data?.quotation?.total_paise
+      const message = `Hello ${data?.contact_name || 'there'}, here is your MWOrigin checkout link for quotation ${activeQuotationId}. The quoted total is ${typeof total === 'number' ? formatINR(total) : 'shown at checkout'} including the quoted tax and freight. The checkout uses the quotation prices and expires at ${formatDate(result.expires_at)}: ${checkoutUrl}`
+      const phone = whatsappNumber(data?.contact_phone || '')
+      if (!phone) throw new Error('The buyer has not shared a WhatsApp phone number')
+      setCheckoutShareUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`)
+      setActionInfo('Fixed-quotation checkout link created. Open WhatsApp to send it to the buyer.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not create quotation checkout link')
     } finally {
       setBusy(false)
     }
@@ -113,7 +142,8 @@ export default function SellerEnquiryDetail() {
         </div>
         <div className="row">
           {data.contact_phone ? <button className="btn btn-primary btn-sm" onClick={() => void openCustomerWhatsApp()}>WhatsApp buyer</button> : null}
-          {data.contact_phone ? <button className="btn btn-ghost btn-sm" onClick={() => void createCheckoutLink()} disabled={busy}>Create checkout link</button> : null}
+          {data.contact_phone ? <button className="btn btn-ghost btn-sm" onClick={() => void createCheckoutLink()} disabled={busy}>Catalogue checkout</button> : null}
+          {(quotationId || data.quotation?.id) && data.contact_phone ? <button className="btn btn-ghost btn-sm" onClick={() => void createQuotationCheckoutLink()} disabled={busy}>Fixed quotation checkout</button> : null}
           {checkoutShareUrl ? <a className="btn btn-primary btn-sm" href={checkoutShareUrl} target="_blank" rel="noreferrer">Send checkout link on WhatsApp</a> : null}
           <button className="btn btn-ghost btn-sm" onClick={() => void updateStatus('contacted')} disabled={busy}>Mark contacted</button>
           <button className="btn btn-ghost btn-sm" onClick={() => void updateStatus('closed')} disabled={busy}>Close</button>
