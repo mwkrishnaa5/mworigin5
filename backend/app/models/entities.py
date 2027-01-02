@@ -1301,6 +1301,26 @@ class SiteVisit(Base):
     )
 
 
+class SiteCart(Base, TimestampMixin):
+    __tablename__ = "site_carts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    website_id: Mapped[str] = mapped_column(
+        ForeignKey("seller_websites.id", ondelete="CASCADE"), nullable=False
+    )
+    seller_id: Mapped[str] = mapped_column(ForeignKey("sellers.id", ondelete="CASCADE"), nullable=False)
+    customer_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    cart_key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    items: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("website_id", "cart_key_hash", name="uq_site_carts_website_key"),
+        Index("ix_site_carts_customer", "website_id", "customer_user_id"),
+        Index("ix_site_carts_expiry", "expires_at"),
+    )
+
+
 class Order(Base, TimestampMixin):
     __tablename__ = "orders"
 
