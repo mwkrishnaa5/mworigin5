@@ -1337,6 +1337,7 @@ class Order(Base, TimestampMixin):
     payment_method: Mapped[str] = mapped_column(String(20), nullable=False, default="cod")
     payment_reference: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     provider_order_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    provider_refund_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     provider_shipment_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     provider_return_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     payment_reference_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
