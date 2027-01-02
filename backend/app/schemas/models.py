@@ -513,7 +513,7 @@ class PublicSiteReviewsOut(BaseModel):
 
 class SiteVisitIn(BaseModel):
     visitor_id: str = Field(min_length=6, max_length=48)
-    event: Literal["view", "product_view", "checkout_start"] = "view"
+    event: Literal["view", "product_view", "checkout_start", "rack_scan", "product_scan"] = "view"
     path: str = Field(default="", max_length=300)
     product_id: str | None = Field(default=None, max_length=36)
     referrer: str = Field(default="", max_length=400)
