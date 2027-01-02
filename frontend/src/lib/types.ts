@@ -1272,6 +1272,11 @@ export interface PublicCheckout {
   items: PublicCheckoutItem[]
   handoff_token: string | null
   accept_orders: boolean
+  quotation_id?: string | null
+  quotation_subtotal_paise?: number | null
+  quotation_tax_paise?: number
+  quotation_shipping_paise?: number
+  quotation_total_paise?: number | null
 }
 
 export interface PublicOrder {
