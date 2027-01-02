@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.constants import WEBSITE_RESERVED_SLUGS
@@ -161,6 +161,40 @@ def seller_rack_qr(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/website/analytics/racks")
+def seller_rack_analytics(
+    seller: CurrentSeller,
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    """Return seller-scoped rack scan counts; this is scan analytics, not attributed sales."""
+    website = _owned_website(db, seller.id)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = (
+        db.query(SiteVisit.path, func.count(SiteVisit.id), func.count(func.distinct(SiteVisit.visitor_id)))
+        .filter(
+            SiteVisit.website_id == website.id,
+            SiteVisit.seller_id == seller.id,
+            SiteVisit.event == "rack_scan",
+            SiteVisit.created_at >= cutoff,
+            SiteVisit.path.like("rack:%"),
+        )
+        .group_by(SiteVisit.path)
+        .order_by(func.count(SiteVisit.id).desc())
+        .limit(100)
+        .all()
+    )
+    return {
+        "days": days,
+        "total_scans": sum(int(row[1]) for row in rows),
+        "racks": [
+            {"rack_code": row[0][5:], "scans": int(row[1]), "unique_visitors": int(row[2])}
+            for row in rows
+        ],
+        "sales_attributed": False,
+    }
 
 
 @router.get("/website", response_model=SellerWebsiteOut | None)
