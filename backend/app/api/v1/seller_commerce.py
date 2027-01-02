@@ -359,7 +359,7 @@ def book_shiprocket_shipment(
 
     order_data, item_data = _shiprocket_order_payload(db, order)
     if not order.provider_shipment_id:
-        created = shiprocket.create_shipment(order_data, item_data)
+        created = shiprocket.create_shipment(order_data, item_data, db=db, seller_id=seller.id)
         shipment_id = (created.get("shipment_id") or (created.get("data") or {}).get("shipment_id"))
         if not shipment_id:
             raise ServiceUnavailable("Shiprocket did not return a shipment ID")
@@ -374,7 +374,7 @@ def book_shiprocket_shipment(
             )
         )
         db.commit()
-    assigned = shiprocket.assign_awb(int(order.provider_shipment_id))
+    assigned = shiprocket.assign_awb(int(order.provider_shipment_id), db=db, seller_id=seller.id)
     data = assigned.get("response") or assigned.get("data") or assigned
     if isinstance(data.get("data"), dict):
         data = data["data"]
@@ -423,7 +423,7 @@ def refresh_shiprocket_tracking(
         raise ValidationError("This order has no Shiprocket AWB to track")
     from app.services import shiprocket
 
-    result = shiprocket.track_awb(order.tracking_number)
+    result = shiprocket.track_awb(order.tracking_number, db=db, seller_id=seller.id)
     tracking = result.get("tracking_data") or result.get("data") or result
     shipment_track = tracking.get("shipment_track") or []
     current = shipment_track[0] if shipment_track else {}
@@ -472,7 +472,7 @@ def create_shiprocket_return(
     from app.services import shiprocket
 
     order_data, item_data = _shiprocket_order_payload(db, order)
-    result = shiprocket.create_return(order_data, item_data)
+    result = shiprocket.create_return(order_data, item_data, db=db, seller_id=seller.id)
     return_id = str(result.get("order_id") or result.get("shipment_id") or (result.get("data") or {}).get("order_id") or "")
     if not return_id:
         raise ServiceUnavailable("Shiprocket did not return a return-shipment reference")
