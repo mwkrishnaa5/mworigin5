@@ -172,6 +172,7 @@ def invoice_html(db: Session, order: Order) -> str:
         "upi": "UPI transfer",
         "manual": "Seller-configured manual payment",
         "online": "Seller-confirmed payment",
+        "razorpay": "Razorpay online payment",
         "external": "Supplier payment",
     }.get(order.payment_method, "Seller payment")
     return f"""<!doctype html>
