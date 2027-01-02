@@ -6,6 +6,8 @@ import math
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi.responses import RedirectResponse
+from urllib.parse import urlparse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -742,7 +744,11 @@ def get_delhivery_label(
                 "X-Content-Type-Options": "nosniff",
             },
         )
-    return {"waybill": order.tracking_number, "label_url": label["label_url"]}
+    parsed = urlparse(label["label_url"])
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (host.endswith(".delhivery.com") or host.endswith(".amazonaws.com")):
+        raise ServiceUnavailable("Delhivery returned a label URL outside the allowed provider domains")
+    return RedirectResponse(label["label_url"], status_code=302)
 
 
 @router.post("/orders/{order_id}/delhivery/refresh-tracking")
