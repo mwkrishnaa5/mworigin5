@@ -995,6 +995,46 @@ def test_razorpay_order_creation_and_signed_webhook_are_idempotent(client, monke
         assert stored.payment_reference == "pay_provider_123"
 
 
+def test_customer_can_start_public_razorpay_checkout(client, monkeypatch):
+    from app.core.config import settings
+    from app.api.v1 import commerce_public
+
+    _seller_user, seller_headers, product = make_seller(client, "Public Razorpay")
+    website = create_website(
+        client, seller_headers, slug="public-razorpay-shop", upi_id="seller@upi",
+    )
+    assert website.status_code == 201, website.text
+    published = client.post("/api/v1/seller/website/publish", headers=seller_headers)
+    assert published.status_code == 200, published.text
+    client.post("/api/v1/auth/logout", headers=seller_headers)
+    placed = client.post(
+        "/api/v1/public/sites/public-razorpay-shop/orders",
+        json={**order_payload(product["id"], quantity=1), "payment_method": "upi"},
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    token = placed.json()["order"]["public_token"]
+    monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_public")
+    monkeypatch.setattr(settings, "razorpay_key_secret", "rzp_test_secret")
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "id": "order_public_provider_1",
+                "amount": placed.json()["order"]["total_paise"],
+                "currency": "INR",
+            }
+
+    monkeypatch.setattr(commerce_public.httpx, "post", lambda *args, **kwargs: FakeResponse())
+    response = client.post(f"/api/v1/public/orders/{token}/razorpay-order")
+    assert response.status_code == 200, response.text
+    assert response.json()["provider_order_id"] == "order_public_provider_1"
+    assert response.json()["key_id"] == "rzp_test_public"
+
+
 def test_razorpay_webhook_rejects_wrong_signature(client, monkeypatch):
     from app.core.config import settings
 
