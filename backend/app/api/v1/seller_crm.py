@@ -112,7 +112,7 @@ def reply_to_channel_conversation(
     connection = db.query(WhatsAppConnection).filter(
         WhatsAppConnection.seller_id == seller.id,
         WhatsAppConnection.mode == "cloud_api",
-        WhatsAppConnection.status == "configured",
+        WhatsAppConnection.status.in_(("configured", "verified")),
     ).first()
     message = ChannelMessage(
         conversation_id=conversation.id,
