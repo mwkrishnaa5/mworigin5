@@ -296,7 +296,8 @@ def refund_razorpay_order(
     return {"status": "refunded", "refund_id": refund_id, "amount_paise": order.total_paise}
 
 
-def _shiprocket_order_payload(order: Order) -> tuple[dict, list[dict]]:
+def _shiprocket_order_payload(db: Session, order: Order) -> tuple[dict, list[dict]]:
+    order_items = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
     items = [
         {
             "name": row.product_name,
@@ -304,7 +305,7 @@ def _shiprocket_order_payload(order: Order) -> tuple[dict, list[dict]]:
             "units": row.quantity,
             "selling_price": round(row.line_total_paise / 100, 2),
         }
-        for row in order.items
+        for row in order_items
     ]
     return (
         {
@@ -343,7 +344,7 @@ def book_shiprocket_shipment(
         }
     from app.services import shiprocket
 
-    order_data, item_data = _shiprocket_order_payload(order)
+    order_data, item_data = _shiprocket_order_payload(db, order)
     if not order.provider_shipment_id:
         created = shiprocket.create_shipment(order_data, item_data)
         shipment_id = (created.get("shipment_id") or (created.get("data") or {}).get("shipment_id"))
