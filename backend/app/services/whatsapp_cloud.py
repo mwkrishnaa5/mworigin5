@@ -122,7 +122,7 @@ def verify_account(db: Session, seller_id: str, waba_id: str) -> dict:
     if not waba_id.strip():
         raise ValidationError("WhatsApp Business Account ID is required for verification")
     version = settings.whatsapp_graph_version.strip()
-    if not re.fullmatch(r"v\\d+\\.\\d+", version):
+    if not re.fullmatch(r"v\d+\.\d+", version):
         raise ServiceUnavailable("WhatsApp Graph API version is invalid")
     headers = {"Authorization": f"Bearer {token}"}
     try:
