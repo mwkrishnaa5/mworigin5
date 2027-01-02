@@ -187,7 +187,9 @@ def create_razorpay_order(
     db: Session = Depends(get_db),
 ):
     """Create a Razorpay order; payment is not complete until a signed webhook arrives."""
-    order = _owned_order(db, seller.id, order_id)
+    order = db.query(Order).filter(Order.id == order_id, Order.seller_id == seller.id).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         raise ServiceUnavailable("Razorpay is not configured for this environment")
     if order.payment_status in ("paid", "refunded") or order.status in ("cancelled", "returned"):
@@ -259,7 +261,9 @@ def refund_razorpay_order(
     db: Session = Depends(get_db),
 ):
     """Issue a full refund through Razorpay; duplicate calls are blocked by order state."""
-    order = _owned_order(db, seller.id, order_id)
+    order = db.query(Order).filter(Order.id == order_id, Order.seller_id == seller.id).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         raise ServiceUnavailable("Razorpay is not configured for this environment")
     if order.payment_method != "razorpay" or order.payment_status != "paid" or not order.payment_reference:
@@ -332,7 +336,9 @@ def book_shiprocket_shipment(
     user: CurrentUser,
     db: Session = Depends(get_db),
 ):
-    order = _owned_order(db, seller.id, order_id)
+    order = db.query(Order).filter(Order.id == order_id, Order.seller_id == seller.id).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
     if order.status in ("cancelled", "returned", "delivered"):
         raise ValidationError("This order cannot be booked for shipment")
     if order.provider_shipment_id and order.tracking_number:
@@ -403,7 +409,9 @@ def refresh_shiprocket_tracking(
     seller: CurrentSeller,
     db: Session = Depends(get_db),
 ):
-    order = _owned_order(db, seller.id, order_id)
+    order = db.query(Order).filter(Order.id == order_id, Order.seller_id == seller.id).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
     if not order.tracking_number:
         raise ValidationError("This order has no Shiprocket AWB to track")
     from app.services import shiprocket
@@ -447,7 +455,9 @@ def create_shiprocket_return(
     user: CurrentUser,
     db: Session = Depends(get_db),
 ):
-    order = _owned_order(db, seller.id, order_id)
+    order = db.query(Order).filter(Order.id == order_id, Order.seller_id == seller.id).with_for_update().first()
+    if not order:
+        raise NotFound("Order not found")
     if order.status not in ("shipped", "delivered"):
         raise ValidationError("A return pickup can only be requested for a shipped or delivered order")
     if order.provider_return_id:
