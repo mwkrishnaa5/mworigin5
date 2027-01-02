@@ -33,6 +33,7 @@ export default function SellerOrders() {
   const [busy, setBusy] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [paymentShareUrl, setPaymentShareUrl] = useState('')
+  const [returnReason, setReturnReason] = useState('')
 
   useEffect(() => {
     if (!selected) return
@@ -174,6 +175,53 @@ export default function SellerOrders() {
     }
   }
 
+  async function bookDelhivery() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ waybill: string }>(`/seller/orders/${selected.id}/delhivery/book`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(`Delhivery shipment booked. Waybill: ${result.waybill}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not book Delhivery shipment')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function refreshDelhivery() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ provider_status: string; order_status: string }>(`/seller/orders/${selected.id}/delhivery/refresh-tracking`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(`Delhivery status: ${result.provider_status || result.order_status}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not refresh Delhivery tracking')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createDelhiveryReturn() {
+    if (!selected || returnReason.trim().length < 3) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ return_waybill: string }>(
+        `/seller/orders/${selected.id}/delhivery/return?reason=${encodeURIComponent(returnReason.trim())}`,
+      )
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(`Delhivery reverse pickup created. Return waybill: ${result.return_waybill}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not create Delhivery return pickup')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function removePhoto(index: number) {
     if (!selected) return
     setPhotoBusy(true)
@@ -296,6 +344,31 @@ export default function SellerOrders() {
               <label className="small">Courier<input value={form.courier} onChange={(event) => setForm({ ...form, courier: event.target.value })} placeholder="Delhivery, India Post..." /></label>
               <label className="small">Tracking number<input value={form.tracking_number} onChange={(event) => setForm({ ...form, tracking_number: event.target.value })} /></label>
               <label className="small">Tracking URL<input value={form.tracking_url} onChange={(event) => setForm({ ...form, tracking_url: event.target.value })} placeholder="https://..." /></label>
+              {selected.courier === 'Delhivery' ? (
+                <div className="card" style={{ boxShadow: 'none', background: '#f8fafc' }}>
+                  <strong className="small">Delhivery shipment</strong>
+                  {selected.tracking_number ? (
+                    <div className="row" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void refreshDelhivery()}>Refresh tracking</button>
+                      <a className="btn btn-ghost btn-sm" href={`/api/v1/seller/orders/${selected.id}/delhivery/label`} target="_blank" rel="noreferrer">Download label</a>
+                    </div>
+                  ) : (
+                    <button className="btn btn-primary btn-sm" disabled={busy || selected.status !== 'packed'} onClick={() => void bookDelhivery()}>
+                      Book Delhivery shipment
+                    </button>
+                  )}
+                  {selected.status === 'delivered' ? (
+                    <div className="stack mt-1" style={{ gap: '0.35rem' }}>
+                      <label className="small">Return reason
+                        <input value={returnReason} maxLength={250} onChange={(event) => setReturnReason(event.target.value)} placeholder="Reason for customer return" />
+                      </label>
+                      <button className="btn btn-ghost btn-sm" disabled={busy || returnReason.trim().length < 3} onClick={() => void createDelhiveryReturn()}>
+                        Create reverse pickup
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <label className="small">Internal notes<textarea rows={3} value={form.internal_notes} onChange={(event) => setForm({ ...form, internal_notes: event.target.value })} /></label>
               <button className="btn btn-primary" disabled={busy} onClick={() => void save()}>Save order</button>
 
