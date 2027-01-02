@@ -1,5 +1,7 @@
 import hashlib
 import secrets
+
+from cryptography.fernet import Fernet
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -7,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.config import settings
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import Conflict, NotFound, ValidationError
 from app.core.utils import new_id, utcnow
@@ -345,6 +348,7 @@ def whatsapp_connection(seller: CurrentSeller, db: Session = Depends(get_db)):
             "mode": row.mode,
             "status": row.status,
             "provider_waba_id": row.provider_waba_id,
+            "provider_phone_number_id": row.provider_phone_number_id,
             "connected_at": row.connected_at,
             "last_verified_at": row.last_verified_at,
             "note": "Click-to-chat opens WhatsApp; it does not confirm message delivery."
@@ -357,6 +361,7 @@ def whatsapp_connection(seller: CurrentSeller, db: Session = Depends(get_db)):
         "mode": "click_to_chat",
         "status": "connected" if seller.whatsapp_number else "disabled",
         "provider_waba_id": "",
+        "provider_phone_number_id": "",
         "connected_at": None,
         "last_verified_at": None,
         "note": "Add or update your authorised WhatsApp number to enable buyer handoff.",
@@ -371,18 +376,39 @@ def save_whatsapp_connection(
     db: Session = Depends(get_db),
 ):
     row = db.query(WhatsAppConnection).filter(WhatsAppConnection.seller_id == seller.id).first()
-    status = "pending_credentials" if payload.mode == "cloud_api" else "connected"
     if not row:
         row = WhatsAppConnection(seller_id=seller.id)
         db.add(row)
+    if payload.mode == "cloud_api":
+        token = payload.access_token.strip()
+        phone_number_id = payload.provider_phone_number_id.strip() or row.provider_phone_number_id
+        encrypted_token = row.provider_access_token_encrypted
+        if token:
+            if not settings.business_data_encryption_key:
+                raise ValidationError("BUSINESS_DATA_ENCRYPTION_KEY is required to store WhatsApp credentials")
+            try:
+                encrypted_token = Fernet(settings.business_data_encryption_key.encode()).encrypt(token.encode()).decode()
+            except (TypeError, ValueError) as exc:
+                raise ValidationError("WhatsApp credential encryption is not configured correctly") from exc
+        if not phone_number_id or not encrypted_token:
+            raise ValidationError("Cloud API mode requires a phone number ID and access token")
+        row.status = "configured"
+        row.provider_phone_number_id = phone_number_id
+        row.provider_access_token_encrypted = encrypted_token
+    else:
+        row.status = "connected"
+        row.provider_phone_number_id = ""
+        row.provider_access_token_encrypted = ""
     row.phone = payload.phone.strip()
     row.mode = payload.mode
-    row.status = status
     row.provider_waba_id = payload.provider_waba_id.strip()
-    row.connected_at = utcnow() if status == "connected" else None
-    row.last_verified_at = utcnow()
+    row.connected_at = utcnow() if row.status == "connected" else None
+    row.last_verified_at = None
     seller.whatsapp_number = row.phone
-    audit.record(db, user, "whatsapp.connection_saved", "seller", seller.id, {"mode": row.mode, "status": row.status})
+    audit.record(
+        db, user, "whatsapp.connection_saved", "seller", seller.id,
+        {"mode": row.mode, "status": row.status, "phone_number_id_configured": bool(row.provider_phone_number_id)},
+    )
     db.commit()
     db.refresh(row)
     return {
@@ -391,9 +417,10 @@ def save_whatsapp_connection(
         "mode": row.mode,
         "status": row.status,
         "provider_waba_id": row.provider_waba_id,
+        "provider_phone_number_id": row.provider_phone_number_id,
         "connected_at": row.connected_at,
         "last_verified_at": row.last_verified_at,
-        "note": "Click-to-chat is active." if row.mode == "click_to_chat" else "Add WhatsApp Cloud API credentials before API messaging can send.",
+        "note": "Click-to-chat is active." if row.mode == "click_to_chat" else "Cloud API credentials are encrypted and configured; send a test template to verify provider access.",
     }
 
 
@@ -403,6 +430,8 @@ def disconnect_whatsapp(seller: CurrentSeller, user: CurrentUser, db: Session = 
     if row:
         row.status = "disabled"
         row.connected_at = None
+        row.provider_access_token_encrypted = ""
+        row.provider_phone_number_id = ""
     seller.whatsapp_number = ""
     audit.record(db, user, "whatsapp.connection_disabled", "seller", seller.id)
     db.commit()
