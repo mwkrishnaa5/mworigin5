@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ServiceUnavailable, ValidationError
 from app.core.utils import paginate, utcnow
-from app.models import CreditNote, InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product, SellerWebsite
+from app.models import CreditNote, IntegrationConnection, InventoryMovement, Order, OrderComplaint, OrderEvent, OrderItem, Product, SellerWebsite
 from app.schemas.models import (
     InventoryAdjustIn,
     InventoryMovementOut,
@@ -358,8 +358,16 @@ def book_shiprocket_shipment(
     from app.services import shiprocket
 
     order_data, item_data = _shiprocket_order_payload(db, order)
+    connection = db.query(IntegrationConnection).filter(
+        IntegrationConnection.seller_id == seller.id,
+        IntegrationConnection.provider == "shiprocket",
+        IntegrationConnection.status == "configured",
+    ).first()
+    pickup_location = str((connection.config or {}).get("pickup_location", "Primary")) if connection else "Primary"
     if not order.provider_shipment_id:
-        created = shiprocket.create_shipment(order_data, item_data, db=db, seller_id=seller.id)
+        created = shiprocket.create_shipment(
+            order_data, item_data, pickup_location, db=db, seller_id=seller.id
+        )
         shipment_id = (created.get("shipment_id") or (created.get("data") or {}).get("shipment_id"))
         if not shipment_id:
             raise ServiceUnavailable("Shiprocket did not return a shipment ID")
@@ -472,7 +480,7 @@ def create_shiprocket_return(
     from app.services import shiprocket
 
     order_data, item_data = _shiprocket_order_payload(db, order)
-    result = shiprocket.create_return(order_data, item_data, db=db, seller_id=seller.id)
+    result = shiprocket.create_return(order_data, item_data, pickup_location, db=db, seller_id=seller.id)
     return_id = str(result.get("order_id") or result.get("shipment_id") or (result.get("data") or {}).get("order_id") or "")
     if not return_id:
         raise ServiceUnavailable("Shiprocket did not return a return-shipment reference")
