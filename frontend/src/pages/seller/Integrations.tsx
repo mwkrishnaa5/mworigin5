@@ -306,7 +306,7 @@ export default function SellerIntegrations() {
             </div>
             <p className="small muted">Use your own merchant account and exact pickup-location name. Credentials are encrypted per seller.</p>
             <div className="field"><label>Shiprocket account email</label><input type="email" required value={shiprocketForm.email} onChange={(event) => setShiprocketForm((current) => ({ ...current, email: event.target.value }))} /></div>
-            <div className="field"><label>Shiprocket password</label><input type="password" required={!shiprocket.data?.configured} autoComplete="new-password" value={shiprocketForm.password} onChange={(event) => setShiprocketForm((current) => ({ ...current, password: event.target.value }))} /></div>
+            <div className="field"><label>Shiprocket password</label><input type="password" required autoComplete="new-password" value={shiprocketForm.password} onChange={(event) => setShiprocketForm((current) => ({ ...current, password: event.target.value }))} /></div>
             <div className="field"><label>Pickup location name</label><input required value={shiprocketForm.pickup_location} onChange={(event) => setShiprocketForm((current) => ({ ...current, pickup_location: event.target.value }))} /></div>
             <button className="btn btn-primary btn-sm" disabled={busy || !shiprocketForm.email || !shiprocketForm.pickup_location}>{busy ? 'Saving…' : 'Save Shiprocket account'}</button>
             {shiprocket.data?.configured ? <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => void disconnectShiprocket()}>Disconnect account</button> : null}
