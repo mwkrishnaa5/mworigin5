@@ -406,11 +406,18 @@ def customer_timeline(
             "href": "",
         })
     events.sort(key=lambda item: item["occurred_at"], reverse=True)
+    truncated = (
+        len(events) > limit
+        or len(enquiries) == limit
+        or len(orders) == limit
+        or len(quotations) == limit
+        or len(followups) == limit
+    )
     return {
         "customer_id": customer.id,
         "items": events[:limit],
         "total": len(events),
-        "truncated": len(events) > limit,
+        "truncated": truncated,
     }
 
 
