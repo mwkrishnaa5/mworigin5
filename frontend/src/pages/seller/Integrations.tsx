@@ -39,6 +39,14 @@ export default function SellerIntegrations() {
     })
   }, [whatsapp.data])
 
+  useEffect(() => {
+    if (!shiprocket.data) return
+    setShiprocketForm((current) => ({
+      ...current,
+      pickup_location: shiprocket.data?.pickup_location ?? 'Primary',
+    }))
+  }, [shiprocket.data])
+
   async function addIntegration(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
