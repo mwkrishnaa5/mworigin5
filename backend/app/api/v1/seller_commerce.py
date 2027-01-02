@@ -260,12 +260,17 @@ def refund_razorpay_order(
     user: CurrentUser,
     db: Session = Depends(get_db),
 ):
-    """Issue a full refund through Razorpay; duplicate calls are blocked by order state."""
-    order = db.query(Order).filter(Order.id == order_id, Order.seller_id == seller.id).with_for_update().first()
+    """Request a full refund; only refund.processed webhook marks it settled."""
+    order = db.query(Order).filter(
+        Order.id == order_id, Order.seller_id == seller.id
+    ).with_for_update().first()
     if not order:
         raise NotFound("Order not found")
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         raise ServiceUnavailable("Razorpay is not configured for this environment")
+    if order.payment_status == "refund_pending" and order.provider_refund_id:
+        return {"status": "refund_pending", "refund_id": order.provider_refund_id,
+                "amount_paise": order.total_paise}
     if order.payment_method != "razorpay" or order.payment_status != "paid" or not order.payment_reference:
         raise ValidationError("Only a captured Razorpay payment can be refunded")
     try:
@@ -282,22 +287,19 @@ def refund_razorpay_order(
     refund_id = str(data.get("id", ""))
     if not refund_id or data.get("amount") != order.total_paise:
         raise ServiceUnavailable("Razorpay returned an invalid refund response")
-    order.payment_status = "refunded"
-    db.add(
-        OrderEvent(
-            order_id=order.id,
-            event_type="payment.refunded",
-            actor_role="seller",
-            note="Full refund accepted by Razorpay.",
-            meta={"provider": "razorpay", "refund_id": refund_id, "amount_paise": order.total_paise},
-        )
-    )
+    order.provider_refund_id = refund_id
+    order.payment_status = "refund_pending"
+    db.add(OrderEvent(
+        order_id=order.id, event_type="payment.refund_requested", actor_role="seller",
+        note="Full refund requested from Razorpay; awaiting settlement callback.",
+        meta={"provider": "razorpay", "refund_id": refund_id, "amount_paise": order.total_paise},
+    ))
     audit.record(
-        db, user, "order.razorpay_refunded", "order", order.id,
+        db, user, "order.razorpay_refund_requested", "order", order.id,
         {"refund_id": refund_id, "amount_paise": order.total_paise},
     )
     db.commit()
-    return {"status": "refunded", "refund_id": refund_id, "amount_paise": order.total_paise}
+    return {"status": "refund_pending", "refund_id": refund_id, "amount_paise": order.total_paise}
 
 
 def _shiprocket_order_payload(db: Session, order: Order) -> tuple[dict, list[dict]]:
