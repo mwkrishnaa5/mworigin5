@@ -1235,6 +1235,33 @@ def test_whatsapp_cloud_template_send_and_signed_delivery_callback(client, monke
 
 
 
+def test_checkout_calculates_product_gst_and_snapshots_hsn(client):
+    from app.core.db import SessionLocal
+    from app.models import Order, OrderItem, Product
+
+    _seller_user, seller_headers, product = setup_shop(client, slug="gst-auto-shop")
+    with SessionLocal() as db:
+        row = db.get(Product, product["id"])
+        row.gst_rate = 18
+        row.hsn_code = "61091000"
+        db.commit()
+    placed = client.post(
+        "/api/v1/public/sites/gst-auto-shop/orders",
+        json=order_payload(product["id"], quantity=2),
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order_data = placed.json()["order"]
+    expected_tax = round(order_data["subtotal_paise"] * 0.18)
+    assert order_data["tax_paise"] == expected_tax
+    with SessionLocal() as db:
+        order = db.get(Order, order_data["id"])
+        item = db.query(OrderItem).filter(OrderItem.order_id == order.id).one()
+        assert item.hsn_sac_code == "61091000"
+        assert item.gst_rate == 18
+        assert item.tax_paise == expected_tax
+
+
 def test_invoice_shows_gstin_and_splits_intra_and_inter_state_tax(client):
     from app.core.db import SessionLocal
     from app.models import Order, Seller
