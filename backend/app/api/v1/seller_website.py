@@ -235,6 +235,65 @@ def seller_rack_sales_analytics(
     }
 
 
+@router.get("/website/analytics/qr-sales")
+def seller_qr_sales_analytics(
+    seller: CurrentSeller,
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+):
+    """Return order-value attribution grouped by scanned rack and product QR."""
+    website = _owned_website(db, seller.id)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    orders = (
+        db.query(Order)
+        .filter(
+            Order.website_id == website.id,
+            Order.seller_id == seller.id,
+            Order.placed_at >= cutoff,
+        )
+        .all()
+    )
+    racks: dict[str, dict[str, int]] = {}
+    products: dict[str, dict[str, int]] = {}
+    for order in orders:
+        if order.status in ("cancelled", "returned"):
+            continue
+        attribution = order.attribution or {}
+        rack_code = attribution.get("rack_code")
+        product_id = attribution.get("scanned_product_id")
+        if rack_code:
+            row = racks.setdefault(rack_code, {"orders": 0, "order_value_paise": 0})
+            row["orders"] += 1
+            row["order_value_paise"] += order.total_paise
+        if product_id:
+            row = products.setdefault(product_id, {"orders": 0, "order_value_paise": 0})
+            row["orders"] += 1
+            row["order_value_paise"] += order.total_paise
+    product_rows = []
+    if products:
+        product_names = {
+            product.id: product.name
+            for product in db.query(Product).filter(
+                Product.id.in_(list(products)),
+                Product.seller_id == seller.id,
+            ).all()
+        }
+        product_rows = [
+            {"product_id": product_id, "product_name": product_names.get(product_id, "Deleted product"), **values}
+            for product_id, values in products.items()
+        ]
+    return {
+        "days": days,
+        "total_attributed_orders": sum(row["orders"] for row in racks.values()) + sum(row["orders"] for row in products.values()),
+        "racks": [
+            {"rack_code": code, **values}
+            for code, values in sorted(racks.items(), key=lambda item: item[1]["order_value_paise"], reverse=True)
+        ],
+        "products": sorted(product_rows, key=lambda row: row["order_value_paise"], reverse=True),
+        "attribution_basis": "latest same-visitor QR scan within 30 days before order; order value is not proof of payment",
+    }
+
+
 @router.get("/website", response_model=SellerWebsiteOut | None)
 def get_website(seller: CurrentSeller, db: Session = Depends(get_db)):
     return db.query(SellerWebsite).filter(SellerWebsite.seller_id == seller.id).first()
