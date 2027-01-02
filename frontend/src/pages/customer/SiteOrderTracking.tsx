@@ -457,7 +457,7 @@ export default function SiteOrderTracking() {
                   Payment is handled directly with the seller. Your order remains unpaid until the seller reconciles and confirms it; Mworigin does not collect or verify payments.
                   {order.payment_status === 'verification_pending' ? ' Your transaction reference is awaiting seller review.' : ''}
                 </div>
-                {order.payment_method !== 'cod' && !['paid', 'refunded'].includes(order.payment_status) ? (
+                {!['paid', 'refunded'].includes(order.payment_status) ? (
                   <div className="stack mt-2">
                     <button type="button" className="btn btn-primary" disabled={razorpayBusy || order.payment_status === 'refund_pending'} onClick={() => void startRazorpayCheckout()}>
                       {razorpayBusy ? 'Opening secure checkout…' : 'Pay securely with Razorpay'}
