@@ -503,7 +503,8 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         or amount != order.total_paise
         or currency != "INR"
         or payment_status != "captured"
-        or (order.provider_order_id and str(payment.get("order_id", "")) != order.provider_order_id)
+        or not order.provider_order_id
+        or str(payment.get("order_id", "")) != order.provider_order_id
     ):
         record.status = "rejected"
         record.error = "Payment amount, currency, or capture status did not match the order"
