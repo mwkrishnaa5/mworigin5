@@ -89,6 +89,80 @@ def seller_shop_qr(
     )
 
 
+@router.get("/website/products/{product_id}/qr.svg", response_class=Response)
+def seller_product_qr(
+    product_id: str,
+    seller: CurrentSeller,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return a printable product QR that opens the seller's published storefront."""
+    website = _owned_website(db, seller.id)
+    if website.status != "published" or website.mode != "minuteway":
+        raise ValidationError("Publish your MWOrigin storefront before downloading product QR codes")
+    product = db.query(Product).filter(
+        Product.id == product_id, Product.seller_id == seller.id, Product.status == "active"
+    ).first()
+    if not product:
+        raise NotFound("Active product not found")
+    request_origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed_origins = [origin.rstrip("/") for origin in settings.cors_origin_list]
+    if request_origin not in allowed_origins:
+        request_origin = next(
+            (origin for origin in allowed_origins if origin.startswith("https://")),
+            settings.creator_frontend_url.rstrip("/"),
+        )
+    target = f"{request_origin}/site/{website.slug}?source=product_qr&product={product.id}"
+    qr = segno.make(target, error="M")
+    output = io.BytesIO()
+    qr.save(output, kind="svg", scale=8, border=4, dark="#102a43", light="#ffffff")
+    return Response(
+        content=output.getvalue(),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="{website.slug}-{product.sku or product.id}-qr.svg"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/website/racks/{rack_code}/qr.svg", response_class=Response)
+def seller_rack_qr(
+    rack_code: str,
+    seller: CurrentSeller,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return a printable rack QR; rack codes are seller-scoped, opaque labels."""
+    website = _owned_website(db, seller.id)
+    if website.status != "published" or website.mode != "minuteway":
+        raise ValidationError("Publish your MWOrigin storefront before downloading rack QR codes")
+    rack = rack_code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,39}", rack):
+        raise ValidationError("Rack code must contain 1-40 letters, numbers, hyphens or underscores")
+    request_origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed_origins = [origin.rstrip("/") for origin in settings.cors_origin_list]
+    if request_origin not in allowed_origins:
+        request_origin = next(
+            (origin for origin in allowed_origins if origin.startswith("https://")),
+            settings.creator_frontend_url.rstrip("/"),
+        )
+    target = f"{request_origin}/site/{website.slug}?source=rack_qr&rack={rack}"
+    qr = segno.make(target, error="M")
+    output = io.BytesIO()
+    qr.save(output, kind="svg", scale=8, border=4, dark="#102a43", light="#ffffff")
+    return Response(
+        content=output.getvalue(),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="{website.slug}-rack-{rack}-qr.svg"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/website", response_model=SellerWebsiteOut | None)
 def get_website(seller: CurrentSeller, db: Session = Depends(get_db)):
     return db.query(SellerWebsite).filter(SellerWebsite.seller_id == seller.id).first()
