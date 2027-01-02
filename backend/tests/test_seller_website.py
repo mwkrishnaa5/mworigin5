@@ -233,7 +233,7 @@ def test_published_shop_exposes_printable_qr_code(client):
     assert rack_qr.status_code == 200, rack_qr.text
     assert "<svg" in rack_qr.text
 
-    invalid_rack = client.get("/api/v1/seller/website/racks/../qr.svg", headers=headers)
+    invalid_rack = client.get("/api/v1/seller/website/racks/A%20B/qr.svg", headers=headers)
     assert invalid_rack.status_code in (404, 422)
 
     foreign_product_qr = client.get(
@@ -256,7 +256,7 @@ def test_rack_and_product_scan_events_feed_seller_analytics(client):
             "event": "rack_scan",
             "path": "rack:A-12",
         },
-        headers=csrf_headers(client),
+        headers=headers,
     )
     assert rack_visit.status_code == 202, rack_visit.text
 
