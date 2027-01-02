@@ -44,7 +44,7 @@ This change extends the existing seller website, enquiry, order, UPI and trackin
 - **UPI is direct seller-to-customer payment, not a payment gateway.** The generated UPI intent opens PhonePe/another UPI app. The customer enters the UTR/reference; the seller must independently reconcile the transaction and confirm it. A submitted reference is not proof of payment. There is no PhonePe/Razorpay webhook or automatic payment capture in this change.
 - WhatsApp actions open a pre-filled `wa.me` message. The seller must press Send. WhatsApp Cloud API automated sending is not implemented.
 - Storefront carts now sync to the server, keyed by a random guest cart token and merged into the signed-in customer account cart. Browser local storage remains an offline fallback. Guest carts can be resumed on another device only if the guest token is carried over; signed-in customer carts are account-synchronised.
-- Seller-generated enquiry checkout links use the current published catalogue prices. They do not yet bind a custom quotation's line-price, tax and freight snapshots into the checkout. If a negotiated quote differs from catalogue pricing, the seller must not send this link as a final-price checkout until that quote-pricing integration is completed.
+- Catalogue enquiry handoff links use current published catalogue prices. A separate fixed-quotation checkout link is now available for a valid seller quotation; it binds the quoted line prices, GST/tax and freight to the order snapshot and rejects changed quantities, expired quotes and unavailable products.
 - Existing courier name, AWB/tracking number and tracking URL are seller-entered. Automatic courier booking and carrier webhooks still require carrier integrations and credentials.
 - Shop, rack and product QR identities and scan-to-order attribution are implemented in this branch. Geofenced 100m experiences are not implemented. Attribution is not payment verification.
 - The QR endpoint selects the request origin only when it matches configured CORS origins; otherwise it uses the configured HTTPS frontend origin. Confirm the production CORS list contains the canonical MWOrigin domain before printing stickers.
@@ -62,7 +62,7 @@ CI validates code and migration compatibility, not live provider credentials, pr
 
 ## Required follow-up for full production automation
 
-1. Implement quotation snapshot checkout (line price, tax, shipping, expiry and accepted quote identity).
+1. Complete quotation checkout concurrency/expiry acceptance tests and confirm GST invoice/legal invoice requirements for seller-issued quotations.
 2. Complete cart concurrency/race testing and stale-cart cleanup; server persistence and guest-to-account migration are implemented.
 3. Integrate an authorized payment provider / merchant setup with signed webhook verification, replay protection, idempotency and settlement reconciliation before claiming automatic payment verification.
 4. Integrate WhatsApp Cloud API with opt-in/template rules, delivery status and failure handling if automatic messages are required.
@@ -98,3 +98,14 @@ CI validates code and migration compatibility, not live provider credentials, pr
 - Updated the storefront cart hook to hydrate from the API, debounce server writes, and retain local storage as an offline fallback.
 - Added regression coverage for guest persistence and guest-to-account adoption.
 - Cart concurrency, multi-tab race behavior and expiry cleanup still require test/operational validation.
+
+
+## Fixed quotation checkout follow-up — 2027-01-02
+
+- Added a quotation-bound checkout handoff endpoint under the seller enquiry API.
+- Checkout now loads quotation line snapshots rather than current catalogue prices, and rejects stale/expired quotations, changed quantities, unavailable products and inconsistent line totals.
+- Orders persist the quotation ID and tax snapshot; subtotal, tax/GST and freight are included in the order total and invoice.
+- Seller Enquiry Detail now offers a separate Fixed quotation checkout action, while retaining the existing catalogue checkout action.
+- Customer checkout displays the locked quotation subtotal, tax and freight.
+- Added a regression test covering negotiated line price, tax, freight and resulting order snapshot.
+- Latest migration and code changes are not yet CI-verified. Production tax-invoice compliance and seller GST configuration still require review.
