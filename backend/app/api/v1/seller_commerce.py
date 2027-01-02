@@ -474,6 +474,58 @@ def create_shiprocket_return(
     return {"return_id": return_id, "status": "requested"}
 
 
+@router.post("/orders/{order_id}/whatsapp/send-template")
+def send_order_whatsapp_template(
+    order_id: str,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    template_name: str = Query(default="mworigin_order_update", min_length=2, max_length=128),
+    language: str = Query(default="en", min_length=2, max_length=10),
+    db: Session = Depends(get_db),
+):
+    order = _owned_order(db, seller.id, order_id)
+    if not order.customer_phone:
+        raise ValidationError("Customer phone number is missing")
+    from app.services.whatsapp_cloud import send_template
+
+    result = send_template(
+        db,
+        seller.id,
+        order.customer_phone,
+        template_name,
+        language,
+        [order.number, order.status.replace("_", " "), order.tracking_number or "Not available"],
+    )
+    from app.models import ProviderWebhookEvent
+
+    db.add(
+        ProviderWebhookEvent(
+            provider="whatsapp",
+            provider_event_id=result["message_id"],
+            event_type="message.sent",
+            payload={"message_id": result["message_id"], "template": template_name},
+            status="processed",
+            order_id=order.id,
+            processed_at=datetime.now(timezone.utc),
+        )
+    )
+    db.add(
+        OrderEvent(
+            order_id=order.id,
+            event_type="whatsapp.template_sent",
+            actor_role="seller",
+            note="WhatsApp Cloud API accepted an approved template message.",
+            meta={"message_id": result["message_id"], "template": template_name},
+        )
+    )
+    audit.record(
+        db, user, "order.whatsapp_template_sent", "order", order.id,
+        {"message_id": result["message_id"], "template": template_name},
+    )
+    db.commit()
+    return {"status": "accepted", **result}
+
+
 @router.post("/orders/{order_id}/package-photos", response_model=OrderOut)
 def upload_package_photo(
     order_id: str,
