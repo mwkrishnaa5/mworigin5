@@ -323,7 +323,8 @@ def _shiprocket_order_payload(db: Session, order: Order) -> tuple[dict, list[dic
             "email": order.customer_email,
             "phone": order.customer_phone,
             "payment_status": order.payment_status,
-            "subtotal_rupees": round(order.total_paise / 100, 2),
+            "payment_method": order.payment_method,
+            "subtotal_rupees": round(order.subtotal_paise / 100, 2),
         },
         items,
     )
@@ -341,6 +342,8 @@ def book_shiprocket_shipment(
         raise NotFound("Order not found")
     if order.status in ("cancelled", "returned", "delivered"):
         raise ValidationError("This order cannot be booked for shipment")
+    if order.payment_method != "cod" and order.payment_status != "paid":
+        raise ValidationError("Confirm prepaid payment before booking the shipment")
     if order.provider_shipment_id and order.tracking_number:
         return {
             "shipment_id": order.provider_shipment_id,
