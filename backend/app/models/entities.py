@@ -1393,6 +1393,9 @@ class OrderItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     unit_price_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     line_total_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hsn_sac_code: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    gst_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    tax_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     __table_args__ = (Index("ix_order_items_order", "order_id"),)
 
