@@ -1,6 +1,6 @@
 import html
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -312,6 +312,21 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
     needs_verification = any(ext["kind"] == "order_verification" for ext in [*checkout_extensions, *order_extensions])
     verification_code = f"{secrets.randbelow(900000) + 100000}" if needs_verification else ""
 
+    scan_attribution = None
+    if payload.visitor_id:
+        scan_attribution = (
+            db.query(SiteVisit)
+            .filter(
+                SiteVisit.website_id == website.id,
+                SiteVisit.seller_id == seller.id,
+                SiteVisit.visitor_id == payload.visitor_id,
+                SiteVisit.event.in_(("rack_scan", "product_scan")),
+                SiteVisit.created_at >= datetime.now(timezone.utc) - timedelta(days=30),
+            )
+            .order_by(SiteVisit.created_at.desc())
+            .first()
+        )
+
     order = Order(
         number=order_number(),
         public_token=secrets.token_urlsafe(24),
@@ -346,6 +361,9 @@ def place_order(db: Session, website: SellerWebsite, payload, user_id: str | Non
             "channel": "whatsapp" if payload.extension_data.get("channel") == "whatsapp" else ("handoff" if handoff else "website"),
             "website_id": website.id,
             "campaign_id": payload.extension_data.get("campaign_id", ""),
+            "scan_source": scan_attribution.event if scan_attribution else "",
+            "rack_code": scan_attribution.path[5:] if scan_attribution and scan_attribution.event == "rack_scan" and scan_attribution.path.startswith("rack:") else "",
+            "scanned_product_id": (scan_attribution.product_id or "") if scan_attribution and scan_attribution.event == "product_scan" else "",
         },
         idempotency_key=payload.idempotency_key,
     )
