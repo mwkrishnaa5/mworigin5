@@ -85,7 +85,7 @@ def assign_channel_conversation(
     assignee = payload.get("assigned_user_id")
     if assignee not in (None, "", user.id):
         raise ValidationError("Only the authenticated seller account can be assigned until seller staff roles are enabled")
-    conversation.assigned_user_id = assignee or None
+    conversation.assigned_user_id = user.id if assignee in (None, "") else assignee
     db.commit()
     return {"id": conversation.id, "assigned_user_id": conversation.assigned_user_id}
 
