@@ -48,6 +48,7 @@ export function SellerCrm() {
   const [whatsappReply, setWhatsappReply] = useState('')
   const [whatsappBusy, setWhatsappBusy] = useState(false)
   const [whatsappError, setWhatsappError] = useState('')
+  const [whatsappVerification, setWhatsappVerification] = useState('')
   const instagramConversations = useApi<{
     id: string
     participant_name: string
@@ -74,6 +75,25 @@ export function SellerCrm() {
     username: '',
     access_token: '',
   })
+
+  async function verifyWhatsAppAccount() {
+    setWhatsappBusy(true)
+    setWhatsappError('')
+    setWhatsappVerification('')
+    try {
+      const result = await api.post<{
+        phone_verified: boolean
+        approved_templates: { name: string }[]
+        connection_status: string
+      }>('/seller/whatsapp-connection/verify')
+      const names = result.approved_templates.map((row) => row.name).join(', ')
+      setWhatsappVerification(`Phone verification: ${result.phone_verified ? 'verified' : 'pending'}. Approved templates: ${names || 'none'}.`)
+    } catch (reason) {
+      setWhatsappError(reason instanceof Error ? reason.message : 'Could not verify Meta WhatsApp account')
+    } finally {
+      setWhatsappBusy(false)
+    }
+  }
 
   async function sendWhatsAppReply(event: React.FormEvent) {
     event.preventDefault()
@@ -223,8 +243,12 @@ export function SellerCrm() {
       <div className="card mb-2">
         <div className="row-between">
           <h2>WhatsApp Cloud Inbox</h2>
-          <span className="small muted">{whatsappConversations.data?.items.length ?? 0} conversations</span>
+          <div className="row">
+            <span className="small muted">{whatsappConversations.data?.items.length ?? 0} conversations</span>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={whatsappBusy} onClick={() => void verifyWhatsAppAccount()}>Verify Meta account</button>
+          </div>
         </div>
+        {whatsappVerification ? <p className="small">{whatsappVerification}</p> : null}
         <p className="small muted">Inbound customer messages, seller assignment and replies. Free-form replies depend on Meta’s 24-hour customer-service window; outside it, send an approved template.</p>
         <ErrorNote message={whatsappError} />
         {whatsappConversations.loading ? <PageLoader /> : whatsappConversations.data?.items.length ? (
