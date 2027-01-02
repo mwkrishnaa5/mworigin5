@@ -15,6 +15,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    op.add_column("orders", sa.Column("provider_order_id", sa.String(length=120), nullable=False, server_default=""))
     op.create_table(
         "provider_webhook_events",
         sa.Column("id", sa.String(length=36), primary_key=True),
@@ -38,5 +39,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("orders", "provider_order_id")
     op.drop_index("ix_provider_webhook_status", table_name="provider_webhook_events")
     op.drop_table("provider_webhook_events")
