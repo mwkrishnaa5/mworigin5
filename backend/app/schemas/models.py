@@ -2581,6 +2581,11 @@ class PublicCheckoutOut(BaseModel):
     items: list[HandoffItemOut] = Field(default_factory=list)
     handoff_token: str | None = None
     accept_orders: bool = False
+    quotation_id: str | None = None
+    quotation_subtotal_paise: int | None = None
+    quotation_tax_paise: int = 0
+    quotation_shipping_paise: int = 0
+    quotation_total_paise: int | None = None
 
 
 class PublicOrderOut(BaseModel):
