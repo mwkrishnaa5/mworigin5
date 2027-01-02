@@ -8,6 +8,9 @@ from app.core.errors import Forbidden, NotFound, ValidationError
 from app.core.utils import new_id
 from app.models import (
     EnquiryHandoff,
+    EnquiryItem,
+    Quotation,
+    QuotationItem,
     ExternalCheckoutReferral,
     InventoryMovement,
     Order,
@@ -200,29 +203,63 @@ def checkout_from_handoff(db: Session, website: SellerWebsite, token: str):
     now = datetime.now(timezone.utc)
     if handoff.used_at or handoff.expires_at.replace(tzinfo=timezone.utc) < now:
         raise ValidationError("This order link has expired. Send a fresh enquiry or contact the seller.")
-    from app.models import Enquiry, EnquiryItem
+    from app.models import Enquiry
 
     enquiry = db.get(Enquiry, handoff.enquiry_id)
     if not enquiry:
         raise NotFound("This order link is not valid")
     items = []
-    for row in db.query(EnquiryItem).filter(EnquiryItem.enquiry_id == enquiry.id).all():
-        if not row.product_id:
-            continue
-        product = db.get(Product, row.product_id)
-        if not product or product.status != "active" or product.seller_id != website.seller_id:
-            continue
-        items.append(
-            {
-                "product_id": product.id,
-                "name": product.name,
-                "sku": product.sku,
-                "quantity": row.quantity,
-                "unit_price_paise": product.price_paise,
-                "image_path": _product_image(db, product.id),
-                "moq": product.moq,
-            }
-        )
+    if handoff.quotation_id:
+        quotation = db.get(Quotation, handoff.quotation_id)
+        if (
+            not quotation
+            or quotation.seller_id != website.seller_id
+            or quotation.enquiry_id != enquiry.id
+            or quotation.status not in ("sent", "accepted")
+            or (quotation.valid_until and quotation.valid_until.replace(tzinfo=timezone.utc) < now)
+        ):
+            raise ValidationError("This quotation has expired or is no longer available")
+        lines = db.query(QuotationItem).filter(QuotationItem.quotation_id == quotation.id).all()
+        if not lines:
+            raise ValidationError("This quotation has no checkout items")
+        for line in lines:
+            enquiry_item = db.get(EnquiryItem, line.enquiry_item_id) if line.enquiry_item_id else None
+            product = db.get(Product, enquiry_item.product_id) if enquiry_item and enquiry_item.product_id else None
+            if not product or product.status != "active" or product.seller_id != website.seller_id:
+                raise ValidationError("A quoted product is no longer available; issue a revised quotation")
+            if line.line_total_paise != line.quantity * line.unit_price_paise:
+                raise ValidationError("Quotation line totals are inconsistent")
+            items.append(
+                {
+                    "product_id": product.id,
+                    "name": line.description or product.name,
+                    "sku": product.sku,
+                    "quantity": line.quantity,
+                    "unit_price_paise": line.unit_price_paise,
+                    "image_path": _product_image(db, product.id),
+                    "moq": product.moq,
+                }
+            )
+        if sum(row["unit_price_paise"] * row["quantity"] for row in items) != quotation.subtotal_paise:
+            raise ValidationError("Quotation subtotal does not match its line items")
+    else:
+        for row in db.query(EnquiryItem).filter(EnquiryItem.enquiry_id == enquiry.id).all():
+            if not row.product_id:
+                continue
+            product = db.get(Product, row.product_id)
+            if not product or product.status != "active" or product.seller_id != website.seller_id:
+                continue
+            items.append(
+                {
+                    "product_id": product.id,
+                    "name": product.name,
+                    "sku": product.sku,
+                    "quantity": row.quantity,
+                    "unit_price_paise": product.price_paise,
+                    "image_path": _product_image(db, product.id),
+                    "moq": product.moq,
+                }
+            )
     return handoff, enquiry, items
 
 
