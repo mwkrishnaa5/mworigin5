@@ -360,6 +360,8 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     elif order_number:
         order = db.query(Order).filter(Order.number == order_number).with_for_update().first()
+    elif payment.get("order_id"):
+        order = db.query(Order).filter(Order.provider_order_id == str(payment.get("order_id"))).with_for_update().first()
 
     safe_payload = {
         "event": event_type,
@@ -405,7 +407,7 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
         or isinstance(amount, bool)
         or amount != order.total_paise
         or currency != "INR"
-        or payment_status not in {"captured", "authorized"}
+        or payment_status != "captured"
     ):
         record.status = "rejected"
         record.error = "Payment amount, currency, or capture status did not match the order"
