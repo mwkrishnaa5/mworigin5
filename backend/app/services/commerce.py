@@ -138,6 +138,21 @@ def invoice_html(db: Session, order: Order) -> str:
     seller_contact = html.escape(
         " · ".join(part for part in [seller.phone, seller.notification_email] if part) if seller else ""
     )
+    seller_gstin = html.escape(seller.gstin if seller else "")
+    gstin_line = f"<p class=\"muted\">GSTIN: {seller_gstin}</p>" if seller_gstin else ""
+    seller_state = (seller.state or "").strip().casefold() if seller else ""
+    place_of_supply = html.escape(order.shipping_state or "")
+    if order.tax_paise and seller_gstin and seller_state and seller_state == (order.shipping_state or "").strip().casefold():
+        cgst = order.tax_paise // 2
+        sgst = order.tax_paise - cgst
+        tax_lines = (
+            f"<div class=\"row\"><span>CGST</span><strong>{_inr(cgst)}</strong></div>"
+            f"<div class=\"row\"><span>SGST</span><strong>{_inr(sgst)}</strong></div>"
+        )
+    elif order.tax_paise and seller_gstin:
+        tax_lines = f"<div class=\"row\"><span>IGST</span><strong>{_inr(order.tax_paise)}</strong></div>"
+    else:
+        tax_lines = f"<div class=\"row\"><span>Tax / GST (seller entered)</span><strong>{_inr(order.tax_paise)}</strong></div>"
     website_line = (
         f"<p class=\"muted\">Website: {html.escape(website.name)} · /site/{html.escape(website.slug)}</p>"
         if website
@@ -173,12 +188,12 @@ th{{background:#f7f7f7;color:#777}}td:last-child,th:last-child{{text-align:right
 .total{{font-size:18px;font-weight:800;color:#143c6b}}.print{{margin-top:22px}}
 @media print{{body{{background:white;padding:0}}.invoice{{border:0}}.print{{display:none}}}}
 </style></head><body><div class="invoice">
-<div class="row"><div><h1>{seller_name}</h1><p class="muted">{seller_address}<br>{seller_contact}</p>{website_line}</div>
+<div class="row"><div><h1>{seller_name}</h1><p class="muted">{seller_address}<br>{seller_contact}</p>{gstin_line}{website_line}</div>
 <div style="text-align:right"><div class="muted">Invoice</div><h1>{html.escape(order.number)}</h1><div class="muted">{order.placed_at.strftime('%d %b %Y')}</div></div></div>
 <h2>Bill to</h2><div>{html.escape(order.customer_name)}<br><span class="muted">{html.escape(order.customer_phone)} · {html.escape(order.customer_email)}<br>{html.escape(order.shipping_address)}<br>{html.escape(order.shipping_city)} {html.escape(order.shipping_state)} {html.escape(order.shipping_pincode)}</span></div>
 <table><thead><tr><th>Product</th><th>SKU</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>{rows}</tbody></table>
 <div class="box"><div class="row"><span>Subtotal</span><strong>{_inr(order.subtotal_paise)}</strong></div>
-<div class="row"><span>Tax / GST</span><strong>{_inr(order.tax_paise)}</strong></div>
+{tax_lines}<div class="row muted"><span>Place of supply</span><span>{place_of_supply}</span></div>
 <div class="row"><span>Shipping / freight</span><strong>{_inr(order.shipping_paise) if order.shipping_paise else 'Seller will confirm'}</strong></div>
 <div class="row total"><span>Total</span><span>{_inr(order.total_paise)}</span></div>
 <div class="row muted"><span>Payment</span><span>{html.escape(payment_label)} · {html.escape(order.payment_status.replace('_', ' ').title())}</span></div></div>
