@@ -1012,6 +1012,9 @@ def test_razorpay_webhook_rejects_wrong_signature(client, monkeypatch):
 
 
 def test_razorpay_refund_marks_order_refunded_only_after_provider_accepts(client, monkeypatch):
+    import hashlib
+    import hmac
+    import json
     from app.core.config import settings
     from app.api.v1 import seller_commerce
     from app.models import Order
@@ -1027,6 +1030,7 @@ def test_razorpay_refund_marks_order_refunded_only_after_provider_accepts(client
     order = placed.json()["order"]
     monkeypatch.setattr(settings, "razorpay_key_id", "rzp_test_key")
     monkeypatch.setattr(settings, "razorpay_key_secret", "rzp_test_secret")
+    monkeypatch.setattr(settings, "razorpay_webhook_secret", "refund-webhook-secret")
 
     class FakeResponse:
         def raise_for_status(self):
@@ -1048,12 +1052,34 @@ def test_razorpay_refund_marks_order_refunded_only_after_provider_accepts(client
         headers=seller_headers,
     )
     assert refunded.status_code == 200, refunded.text
-    assert refunded.json()["status"] == "refunded"
+    assert refunded.json()["status"] == "refund_pending"
     duplicate = client.post(
         f"/api/v1/seller/orders/{order['id']}/refund",
         headers=seller_headers,
     )
-    assert duplicate.status_code == 422
+    assert duplicate.status_code == 200
+    assert duplicate.json()["status"] == "refund_pending"
+
+    refund_payload = {
+        "event": "refund.processed",
+        "payload": {"refund": {"entity": {
+            "id": "rfnd_provider_1",
+            "payment_id": "pay_provider_1",
+            "amount": order["total_paise"],
+            "status": "processed",
+        }}},
+    }
+    raw = json.dumps(refund_payload, separators=(",", ":")).encode()
+    signature = hmac.new(b"refund-webhook-secret", raw, hashlib.sha256).hexdigest()
+    settled = client.post(
+        "/api/v1/webhooks/razorpay",
+        content=raw,
+        headers={"x-razorpay-signature": signature, "x-razorpay-event-id": "evt_refund_1"},
+    )
+    assert settled.status_code == 200, settled.text
+    assert settled.json()["processed"] is True
+    with SessionLocal() as db:
+        assert db.get(Order, order["id"]).payment_status == "refunded"
 
 
 def test_whatsapp_cloud_template_send_and_signed_delivery_callback(client, monkeypatch):
