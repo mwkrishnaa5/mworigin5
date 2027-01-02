@@ -317,7 +317,7 @@ export default function SellerOrders() {
                     Request full Razorpay refund
                   </button>
                 ) : null}
-                {selected.payment_status !== 'paid' ? (
+                {selected.payment_method !== 'razorpay' && !['paid', 'refunded', 'refund_pending'].includes(selected.payment_status) ? (
                   <button
                     className="btn btn-ghost btn-sm"
                     disabled={busy || (selected.payment_method === 'cod' ? selected.status !== 'delivered' : !selected.payment_reference)}
@@ -326,7 +326,7 @@ export default function SellerOrders() {
                     Confirm reconciled payment
                   </button>
                 ) : null}
-                { !['paid', 'refunded'].includes(selected.payment_status) && !['cancelled', 'returned'].includes(selected.status) && website?.upi_id ? (
+                { !['paid', 'refunded', 'refund_pending'].includes(selected.payment_status) && !['cancelled', 'returned'].includes(selected.status) && website?.upi_id ? (
                   <button className="btn btn-primary btn-sm mt-1" disabled={busy} onClick={() => void generatePaymentLink()}>
                     Generate UPI payment link
                   </button>
