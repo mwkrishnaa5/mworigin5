@@ -55,6 +55,8 @@ def create_shipment(order: dict[str, Any], items: list[dict[str, Any]], pickup_l
         )
         response.raise_for_status()
         data = response.json()
+        if not isinstance(data, dict):
+            raise ServiceUnavailable("Delhivery returned an invalid booking response")
     except (httpx.HTTPError, ValueError) as exc:
         raise ServiceUnavailable("Delhivery booking failed; verify pickup location and account configuration") from exc
     rows = data.get("packages") or []
@@ -81,6 +83,8 @@ def track_shipment(waybill: str) -> dict[str, Any]:
         )
         response.raise_for_status()
         data = response.json()
+        if not isinstance(data, dict):
+            raise ServiceUnavailable("Delhivery returned an invalid tracking response")
     except (httpx.HTTPError, ValueError) as exc:
         raise ServiceUnavailable("Delhivery tracking lookup failed") from exc
     shipments = data.get("ShipmentData", [])
