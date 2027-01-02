@@ -814,3 +814,38 @@ def test_order_records_product_qr_attribution_and_analytics(client):
     assert body["products"][0]["product_id"] == product["id"]
     assert body["products"][0]["orders"] == 1
     assert body["products"][0]["order_value_paise"] == product["price_paise"]
+
+
+def test_server_cart_persists_guest_and_merges_into_customer_account(client):
+    _, _seller_headers, product = setup_shop(client, stock=20)
+    cart_key = "guest-cart-key-for-cross-device-sync-001"
+    saved = client.put(
+        "/api/v1/public/sites/shop-orders/cart",
+        json={"cart_key": cart_key, "items": [{"product_id": product["id"], "quantity": 3}]},
+        headers=csrf_headers(client),
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["items"] == [{"product_id": product["id"], "quantity": 3}]
+
+    guest = client.get(
+        f"/api/v1/public/sites/shop-orders/cart?cart_key={cart_key}",
+    )
+    assert guest.status_code == 200, guest.text
+    assert guest.json()["items"][0]["quantity"] == 3
+
+    buyer = register(client, email="server-cart-buyer@example.com", name="Server Cart Buyer")
+    buyer_headers = auth_headers(buyer["id"], "customer")
+    account_cart = client.get(
+        f"/api/v1/public/sites/shop-orders/cart?cart_key={cart_key}",
+        headers=buyer_headers,
+    )
+    assert account_cart.status_code == 200, account_cart.text
+    assert account_cart.json()["items"] == [{"product_id": product["id"], "quantity": 3}]
+
+    updated = client.put(
+        "/api/v1/public/sites/shop-orders/cart",
+        json={"cart_key": cart_key, "items": [{"product_id": product["id"], "quantity": 5}]},
+        headers={**buyer_headers, **csrf_headers(client)},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["items"][0]["quantity"] == 5
