@@ -521,6 +521,8 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
 def create_public_razorpay_order(token: str, db: Session = Depends(get_db)):
     """Create a payment order from a public order token; capture is confirmed only by webhook."""
     order = _order_by_public_token(db, token)
+    if order.payment_method == "cod":
+        raise ValidationError("Cash-on-delivery orders cannot be converted to online payment")
     if order.payment_status in ("paid", "refunded", "refund_pending") or order.status in ("cancelled", "returned"):
         raise ValidationError("This order is not eligible for payment")
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
