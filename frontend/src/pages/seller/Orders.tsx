@@ -102,6 +102,23 @@ export default function SellerOrders() {
     }
   }
 
+  async function requestRazorpayRefund() {
+    if (!selected) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const result = await api.post<{ status: string; refund_id: string }>(`/seller/orders/${selected.id}/refund`)
+      await Promise.all([reload(), reloadSelected()])
+      setMessage(result.status === 'refund_pending'
+        ? 'Refund request accepted by Razorpay. The order will show refunded only after the signed settlement webhook arrives.'
+        : 'Refund request updated.')
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not request Razorpay refund')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function generatePaymentLink() {
     if (!selected) return
     setBusy(true)
@@ -292,6 +309,14 @@ export default function SellerOrders() {
                   <div className="small mt-1">Buyer reference: <strong>{selected.payment_reference}</strong></div>
                 ) : null}
                 <p className="small muted">Confirm only after checking your own UPI/bank account or receiving COD. Mworigin does not verify or collect payment.</p>
+                {selected.payment_method === 'razorpay' && selected.payment_status === 'refund_pending' ? (
+                  <p className="small muted">Razorpay refund requested. Waiting for authenticated settlement confirmation.</p>
+                ) : null}
+                {selected.payment_method === 'razorpay' && selected.payment_status === 'paid' ? (
+                  <button className="btn btn-ghost btn-sm mt-1" disabled={busy} onClick={() => void requestRazorpayRefund()}>
+                    Request full Razorpay refund
+                  </button>
+                ) : null}
                 {selected.payment_status !== 'paid' ? (
                   <button
                     className="btn btn-ghost btn-sm"
