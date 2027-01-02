@@ -1795,6 +1795,8 @@ class WhatsAppConnection(Base, TimestampMixin):
     mode: Mapped[str] = mapped_column(String(20), nullable=False, default="click_to_chat")
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="connected")
     provider_waba_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    provider_phone_number_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    provider_access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False, default="")
     connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
