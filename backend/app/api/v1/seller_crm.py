@@ -7,6 +7,8 @@ from app.core.deps import CurrentSeller, CurrentUser
 from app.core.errors import NotFound, ValidationError
 from app.core.utils import utcnow
 from app.models import (
+    ChannelConversation,
+    ChannelMessage,
     CrmCustomer,
     CrmFollowUp,
     Enquiry,
@@ -26,8 +28,127 @@ from app.schemas.models import (
     CrmFollowUpOut,
 )
 from app.services import audit
+from app.services.whatsapp_cloud import send_text
 
 router = APIRouter(prefix="/seller/crm", tags=["seller CRM"])
+
+
+@router.get("/conversations")
+def list_channel_conversations(
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+    status: str = Query(default="open", max_length=20),
+):
+    query = db.query(ChannelConversation).filter(
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    )
+    if status != "all":
+        query = query.filter(ChannelConversation.status == status)
+    rows = query.order_by(ChannelConversation.last_message_at.desc()).limit(200).all()
+    result = []
+    for row in rows:
+        messages = db.query(ChannelMessage).filter(
+            ChannelMessage.conversation_id == row.id
+        ).order_by(ChannelMessage.created_at.desc()).limit(50).all()
+        result.append({
+            "id": row.id, "customer_id": row.customer_id,
+            "participant_external_id": row.participant_external_id,
+            "participant_name": row.participant_name,
+            "status": row.status, "unread_count": row.unread_count,
+            "assigned_user_id": row.assigned_user_id,
+            "last_message_at": row.last_message_at,
+            "messages": [{
+                "id": message.id, "provider_message_id": message.provider_message_id,
+                "direction": message.direction, "body": message.body,
+                "status": message.status, "created_at": message.created_at,
+            } for message in reversed(messages)],
+        })
+    return {"items": result}
+
+
+@router.post("/conversations/{conversation_id}/assign")
+def assign_channel_conversation(
+    conversation_id: str,
+    payload: dict,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChannelConversation).filter(
+        ChannelConversation.id == conversation_id,
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    ).first()
+    if not conversation:
+        raise NotFound("WhatsApp conversation not found")
+    assignee = payload.get("assigned_user_id")
+    if assignee not in (None, "", user.id):
+        raise ValidationError("Only the authenticated seller account can be assigned until seller staff roles are enabled")
+    conversation.assigned_user_id = assignee or None
+    db.commit()
+    return {"id": conversation.id, "assigned_user_id": conversation.assigned_user_id}
+
+
+@router.post("/conversations/{conversation_id}/reply")
+def reply_to_channel_conversation(
+    conversation_id: str,
+    payload: dict,
+    seller: CurrentSeller,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChannelConversation).filter(
+        ChannelConversation.id == conversation_id,
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    ).with_for_update().first()
+    if not conversation:
+        raise NotFound("WhatsApp conversation not found")
+    body = str(payload.get("message", "")).strip()
+    if not body or len(body) > 4096:
+        raise ValidationError("Reply must contain 1–4096 characters")
+    result = send_text(db, seller.id, conversation.participant_external_id, body)
+    connection = db.query(WhatsAppConnection).filter(
+        WhatsAppConnection.seller_id == seller.id,
+        WhatsAppConnection.mode == "cloud_api",
+        WhatsAppConnection.status == "configured",
+    ).first()
+    message = ChannelMessage(
+        conversation_id=conversation.id,
+        provider_message_id=result["message_id"],
+        direction="outbound",
+        sender_external_id=connection.provider_phone_number_id if connection else "",
+        recipient_external_id=conversation.participant_external_id,
+        body=body,
+        media=[],
+        status="sent",
+        raw_event={"source": "seller_crm"},
+    )
+    db.add(message)
+    conversation.assigned_user_id = user.id
+    conversation.last_message_at = utcnow()
+    conversation.status = "open"
+    db.commit()
+    return {"id": message.id, "provider_message_id": message.provider_message_id, "status": message.status}
+
+
+@router.post("/conversations/{conversation_id}/read")
+def mark_channel_conversation_read(
+    conversation_id: str,
+    seller: CurrentSeller,
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(ChannelConversation).filter(
+        ChannelConversation.id == conversation_id,
+        ChannelConversation.seller_id == seller.id,
+        ChannelConversation.provider == "whatsapp",
+    ).first()
+    if not conversation:
+        raise NotFound("WhatsApp conversation not found")
+    conversation.unread_count = 0
+    db.commit()
+    return {"id": conversation.id, "unread_count": 0}
 
 
 @router.get("/channels")
