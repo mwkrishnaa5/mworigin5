@@ -25,7 +25,12 @@ from app.schemas.models import (
 )
 from app.services import advertising
 from app.services.commerce import checkout_from_handoff, invoice_html, place_order, public_order_out
-from app.services.provider_security import ProviderSignatureError, verify_razorpay_webhook
+from app.services.provider_security import (
+    ProviderSignatureError,
+    verify_meta_appsecret_proof,
+    verify_razorpay_webhook,
+    verify_shared_secret_token,
+)
 from app.services.order_evidence import (
     read_complaint_evidence,
     read_complaint_upload,
@@ -328,6 +333,95 @@ def track_order(token: str, response: Response, db: Session = Depends(get_db)):
     order = _order_by_public_token(db, token)
     _no_store(response)
     return public_order_out(db, order)
+
+
+@router.get("/webhooks/whatsapp")
+def verify_whatsapp_webhook(
+    mode: str = Query(default="", alias="hub.mode"),
+    verify_token: str = Query(default="", alias="hub.verify_token"),
+    challenge: str = Query(default="", alias="hub.challenge"),
+):
+    if (
+        mode != "subscribe"
+        or not settings.whatsapp_verify_token
+        or not verify_shared_secret_token(verify_token, settings.whatsapp_verify_token)
+    ):
+        raise Forbidden("WhatsApp webhook verification failed")
+    return Response(content=challenge, media_type="text/plain")
+
+
+@router.post("/webhooks/whatsapp")
+async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
+    raw_body = await request.body()
+    signature = request.headers.get("x-hub-signature-256", "")
+    if not verify_meta_appsecret_proof(raw_body, signature, settings.meta_app_secret):
+        raise Forbidden("Invalid WhatsApp webhook signature")
+    try:
+        payload = await request.json()
+    except ValueError as exc:
+        raise ValidationError("Invalid WhatsApp webhook JSON") from exc
+    stored = 0
+    for entry in payload.get("entry", []) if isinstance(payload, dict) else []:
+        for change in entry.get("changes", []) if isinstance(entry, dict) else []:
+            value = change.get("value", {}) if isinstance(change, dict) else {}
+            for status_row in value.get("statuses", []) if isinstance(value, dict) else []:
+                message_id = str(status_row.get("id", ""))[:120]
+                status_name = str(status_row.get("status", ""))[:30]
+                timestamp = str(status_row.get("timestamp", ""))[:40]
+                if not message_id or status_name not in {"sent", "delivered", "read", "failed"}:
+                    continue
+                parent = db.query(ProviderWebhookEvent).filter(
+                    ProviderWebhookEvent.provider == "whatsapp",
+                    ProviderWebhookEvent.provider_event_id == message_id,
+                ).first()
+                event_key = f"{message_id}:{status_name}:{timestamp}"[:160]
+                event = ProviderWebhookEvent(
+                    provider="whatsapp",
+                    provider_event_id=event_key,
+                    event_type=f"message.{status_name}",
+                    payload={
+                        "message_id": message_id,
+                        "status": status_name,
+                        "timestamp": timestamp,
+                        "error_count": len(status_row.get("errors", [])),
+                    },
+                    status="processed",
+                    order_id=parent.order_id if parent else None,
+                    processed_at=datetime.now(timezone.utc),
+                )
+                db.add(event)
+                if parent and parent.order_id:
+                    db.add(
+                        OrderEvent(
+                            order_id=parent.order_id,
+                            event_type=f"whatsapp.message_{status_name}",
+                            actor_role="system",
+                            note=f"WhatsApp message {status_name} callback received.",
+                            meta={"message_id": message_id},
+                        )
+                    )
+                stored += 1
+            for message in value.get("messages", []) if isinstance(value, dict) else []:
+                message_id = str(message.get("id", ""))[:120]
+                if not message_id:
+                    continue
+                event_key = f"inbound:{message_id}"[:160]
+                db.add(
+                    ProviderWebhookEvent(
+                        provider="whatsapp",
+                        provider_event_id=event_key,
+                        event_type="message.inbound",
+                        payload={"message_id": message_id, "type": str(message.get("type", ""))[:30]},
+                        status="received",
+                    )
+                )
+                stored += 1
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"received": True, "stored": 0, "duplicate": True}
+    return {"received": True, "stored": stored}
 
 
 @router.post("/webhooks/razorpay")
