@@ -916,3 +916,96 @@ def test_quotation_checkout_locks_line_price_tax_and_freight(client):
     assert order["shipping_paise"] == 900
     assert order["total_paise"] == custom_unit_price * 2 + 2400 + 900
     assert order["items"][0]["unit_price_paise"] == custom_unit_price
+
+
+def test_razorpay_order_creation_and_signed_webhook_are_idempotent(client, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from types import SimpleNamespace
+
+    from app.core.config import settings
+    from app.models import Order
+    from app.core.db import SessionLocal
+    from app.api.v1 import seller_commerce
+
+    _seller_user, seller_headers, product = setup_shop(client, slug="razorpay-shop")
+    placed = client.post(
+        "/api/v1/public/sites/razorpay-shop/orders",
+        json={**order_payload(product["id"], quantity=2), "payment_method": "cod"},
+        headers=csrf_headers(client),
+    )
+    assert placed.status_code == 201, placed.text
+    order = placed.json()["order"]
+    settings.razorpay_key_id = "rzp_test_key"
+    settings.razorpay_key_secret = "rzp_test_secret"
+    settings.razorpay_webhook_secret = "webhook-secret"
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "id": "order_provider_123",
+                "amount": order["total_paise"],
+                "currency": "INR",
+            }
+
+    monkeypatch.setattr(seller_commerce.httpx, "post", lambda *args, **kwargs: FakeResponse())
+    created = client.post(
+        f"/api/v1/seller/orders/{order['id']}/razorpay-order",
+        headers=seller_headers,
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["provider_order_id"] == "order_provider_123"
+
+    payload = {
+        "event": "payment.captured",
+        "payload": {
+            "payment": {
+                "entity": {
+                    "id": "pay_provider_123",
+                    "order_id": "order_provider_123",
+                    "amount": order["total_paise"],
+                    "currency": "INR",
+                    "status": "captured",
+                    "notes": {"mworigin_order_id": order["id"]},
+                }
+            }
+        },
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    signature = hmac.new(b"webhook-secret", raw, hashlib.sha256).hexdigest()
+    headers = {
+        "x-razorpay-signature": signature,
+        "x-razorpay-event-id": "evt_provider_123",
+    }
+    captured = client.post("/api/v1/webhooks/razorpay", content=raw, headers=headers)
+    assert captured.status_code == 200, captured.text
+    assert captured.json()["processed"] is True
+
+    duplicate = client.post("/api/v1/webhooks/razorpay", content=raw, headers=headers)
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()["duplicate"] is True
+
+    with SessionLocal() as db:
+        stored = db.get(Order, order["id"])
+        assert stored.payment_status == "paid"
+        assert stored.payment_reference == "pay_provider_123"
+
+
+def test_razorpay_webhook_rejects_wrong_signature(client, monkeypatch):
+    from app.core.config import settings
+
+    settings.razorpay_webhook_secret = "webhook-secret"
+    response = client.post(
+        "/api/v1/webhooks/razorpay",
+        content=b'{"event":"payment.captured"}',
+        headers={
+            "x-razorpay-signature": "0" * 64,
+            "x-razorpay-event-id": "evt_bad_signature",
+        },
+    )
+    assert response.status_code == 403
+
