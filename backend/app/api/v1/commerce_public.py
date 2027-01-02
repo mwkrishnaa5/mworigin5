@@ -1,5 +1,6 @@
+import hashlib
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from sqlalchemy import and_, or_
@@ -9,7 +10,7 @@ from app.core.db import get_db
 from app.core.deps import CurrentUser, OptionalUser
 from app.core.errors import Forbidden, NotFound, ValidationError
 from app.core.utils import paginate
-from app.models import Order, OrderComplaint, OrderEvent, Product, ProductImage, SellerWebsite
+from app.models import Order, OrderComplaint, OrderEvent, Product, ProductImage, SellerWebsite, SiteCart
 from app.schemas.models import (
     HandoffItemOut,
     OrderComplaintOut,
@@ -46,6 +47,143 @@ def _published_website(db: Session, slug: str) -> SellerWebsite:
     if not website:
         raise NotFound("Website not found")
     return website
+
+
+def _cart_identity(website: SellerWebsite, cart_key: str, user) -> tuple[str, str | None]:
+    if user:
+        return hashlib.sha256(f"user:{user.id}".encode()).hexdigest(), user.id
+    token = (cart_key or "").strip()
+    if len(token) < 20 or len(token) > 100:
+        raise ValidationError("A valid cart key is required")
+    return hashlib.sha256(f"guest:{token}".encode()).hexdigest(), None
+
+
+def _merge_cart_items(*item_sets: list[dict]) -> list[dict]:
+    quantities: dict[str, int] = {}
+    for rows in item_sets:
+        for row in rows or []:
+            product_id = str(row.get("product_id", ""))
+            quantity = row.get("quantity", 0)
+            if product_id and isinstance(quantity, int) and not isinstance(quantity, bool) and quantity > 0:
+                quantities[product_id] = min(100_000, quantities.get(product_id, 0) + quantity)
+    return [{"product_id": product_id, "quantity": quantity} for product_id, quantity in quantities.items()]
+
+
+@router.get("/public/sites/{slug}/cart")
+def get_site_cart(
+    slug: str,
+    cart_key: str = Query(default="", min_length=20, max_length=100),
+    user: OptionalUser = None,
+    db: Session = Depends(get_db),
+):
+    website = _published_website(db, slug)
+    _require_customer(user)
+    identity_hash, user_id = _cart_identity(website, cart_key, user)
+    now = datetime.now(timezone.utc)
+    row = (
+        db.query(SiteCart)
+        .filter(
+            SiteCart.website_id == website.id,
+            SiteCart.cart_key_hash == identity_hash,
+            SiteCart.expires_at > now,
+        )
+        .first()
+    )
+    if not row and user and cart_key:
+        guest_hash = hashlib.sha256(f"guest:{cart_key.strip()}".encode()).hexdigest()
+        row = (
+            db.query(SiteCart)
+            .filter(
+                SiteCart.website_id == website.id,
+                SiteCart.cart_key_hash == guest_hash,
+                SiteCart.expires_at > now,
+            )
+            .first()
+        )
+        if row:
+            row.cart_key_hash = identity_hash
+            row.customer_user_id = user_id
+            row.expires_at = now + timedelta(days=30)
+            db.commit()
+    return {"items": row.items if row else [], "updated_at": row.updated_at if row else None}
+
+
+@router.put("/public/sites/{slug}/cart")
+def save_site_cart(
+    slug: str,
+    payload: dict,
+    user: OptionalUser = None,
+    db: Session = Depends(get_db),
+):
+    website = _published_website(db, slug)
+    _require_customer(user)
+    if not website.accept_orders or website.mode != "minuteway":
+        raise ValidationError("This website is not accepting storefront carts")
+    identity_hash, user_id = _cart_identity(website, str(payload.get("cart_key", "")), user)
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or len(raw_items) > 100:
+        raise ValidationError("Cart items must be a list of at most 100 products")
+    normalized = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            raise ValidationError("Invalid cart item")
+        product_id = str(item.get("product_id", "")).strip()
+        quantity = item.get("quantity")
+        if not product_id or not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= 100_000:
+            raise ValidationError("Each cart item needs a product ID and a valid quantity")
+        normalized.append({"product_id": product_id, "quantity": quantity})
+    product_ids = {item["product_id"] for item in normalized}
+    if product_ids:
+        found = {
+            row.id for row in db.query(Product).filter(
+                Product.id.in_(product_ids),
+                Product.seller_id == website.seller_id,
+                Product.status == "active",
+            ).all()
+        }
+        if found != product_ids:
+            raise ValidationError("Cart contains a product that is unavailable in this storefront")
+    now = datetime.now(timezone.utc)
+    row = (
+        db.query(SiteCart)
+        .filter(SiteCart.website_id == website.id, SiteCart.cart_key_hash == identity_hash)
+        .first()
+    )
+    if not row:
+        row = SiteCart(
+            website_id=website.id,
+            seller_id=website.seller_id,
+            customer_user_id=user_id,
+            cart_key_hash=identity_hash,
+            items=normalized,
+            expires_at=now + timedelta(days=30),
+        )
+        db.add(row)
+    else:
+        row.items = normalized
+        row.customer_user_id = user_id
+        row.expires_at = now + timedelta(days=30)
+    db.commit()
+    db.refresh(row)
+    return {"items": row.items, "updated_at": row.updated_at}
+
+
+@router.delete("/public/sites/{slug}/cart")
+def clear_site_cart(
+    slug: str,
+    cart_key: str = Query(default="", min_length=20, max_length=100),
+    user: OptionalUser = None,
+    db: Session = Depends(get_db),
+):
+    website = _published_website(db, slug)
+    _require_customer(user)
+    identity_hash, _user_id = _cart_identity(website, cart_key, user)
+    db.query(SiteCart).filter(
+        SiteCart.website_id == website.id,
+        SiteCart.cart_key_hash == identity_hash,
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"items": []}
 
 
 @router.get("/public/sites/{slug}/checkout", response_model=PublicCheckoutOut)
