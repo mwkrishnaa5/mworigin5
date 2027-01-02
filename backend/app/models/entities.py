@@ -1749,6 +1749,28 @@ class WebhookDelivery(Base):
     __table_args__ = (Index("ix_deliveries_status", "status", "created_at"),)
 
 
+class ProviderWebhookEvent(Base):
+    """Durable idempotency ledger for authenticated payment-provider callbacks."""
+
+    __tablename__ = "provider_webhook_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    provider: Mapped[str] = mapped_column(String(30), nullable=False)
+    provider_event_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="received")
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id", ondelete="SET NULL"))
+    error: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_event_id", name="uq_provider_webhook_event"),
+        Index("ix_provider_webhook_status", "provider", "status", "received_at"),
+    )
+
+
 class WhatsAppHandoff(Base):
     __tablename__ = "whatsapp_handoffs"
 
