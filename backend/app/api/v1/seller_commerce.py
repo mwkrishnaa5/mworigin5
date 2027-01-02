@@ -524,7 +524,10 @@ def issue_credit_note(
         raise ValidationError("A credit note can be issued only against a paid invoice")
     reason = str(payload.get("reason", "")).strip()
     amount = payload.get("amount_paise")
-    tax = payload.get("tax_paise", 0)
+    tax = payload.get("tax_paise")
+    if tax is None:
+        taxable_base = order.subtotal_paise + order.tax_paise
+        tax = int(round(amount * order.tax_paise / taxable_base)) if taxable_base else 0
     if not reason or len(reason) > 500:
         raise ValidationError("Credit note reason is required and must be at most 500 characters")
     if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
