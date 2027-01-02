@@ -236,6 +236,7 @@ class ChannelConversation(Base, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("seller_id", "provider", "external_thread_id", name="uq_channel_conversation"),
         Index("ix_channel_conversations_seller_status", "seller_id", "status", "last_message_at"),
+        Index("ix_channel_conversations_assigned_status", "seller_id", "assigned_user_id", "status"),
     )
 
 
