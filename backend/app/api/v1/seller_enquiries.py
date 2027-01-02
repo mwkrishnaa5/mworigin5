@@ -1,6 +1,6 @@
 import math
 import secrets
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import or_
@@ -348,7 +348,7 @@ def create_quotation_checkout_link(
         raise NotFound("Quotation not found")
     if quotation.status not in ("sent", "accepted"):
         raise ValidationError("Only an active quotation can be checked out")
-    if quotation.valid_until and quotation.valid_until <= utcnow():
+    if quotation.valid_until and quotation.valid_until.replace(tzinfo=timezone.utc) <= utcnow():
         raise ValidationError("This quotation has expired; issue a revised quotation")
     lines = db.query(QuotationItem).filter(QuotationItem.quotation_id == quotation.id).all()
     if not lines:
