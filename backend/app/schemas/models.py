@@ -2395,6 +2395,7 @@ class OrderOut(ORMModel):
     website_id: str | None = None
     customer_user_id: str | None
     enquiry_id: str | None
+    quotation_id: str | None = None
     status: str
     payment_status: str
     payment_method: str
@@ -2408,6 +2409,7 @@ class OrderOut(ORMModel):
     shipping_state: str
     shipping_pincode: str
     subtotal_paise: int
+    tax_paise: int = 0
     shipping_paise: int
     app_fee_paise: int = 0
     total_paise: int
