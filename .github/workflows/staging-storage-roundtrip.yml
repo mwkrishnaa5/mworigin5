@@ -2,6 +2,9 @@ name: Staging Object Storage Roundtrip
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/connected-shop-payment-links
 
 permissions:
   contents: read
