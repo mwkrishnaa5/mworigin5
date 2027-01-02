@@ -268,7 +268,7 @@ def test_rack_and_product_scan_events_feed_seller_analytics(client):
             "path": "/site/rack-scan-shop?source=product_qr",
             "product_id": product["id"],
         },
-        headers=csrf_headers(client),
+        headers=headers,
     )
     assert product_visit.status_code == 202, product_visit.text
 
