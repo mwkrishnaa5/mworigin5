@@ -134,7 +134,7 @@ export default function SellerIntegrations() {
       setWhatsappForm((current) => ({ ...current, access_token: '' }))
       setMessage(
         whatsappForm.mode === 'cloud_api'
-          ? 'WhatsApp number saved. Cloud API messaging stays pending until Meta credentials are configured.'
+          ? 'WhatsApp Cloud API credentials encrypted. Verify the Meta phone registration and approved templates from the CRM inbox.'
           : 'WhatsApp click-to-chat connection is active.',
       )
     } catch (err) {
