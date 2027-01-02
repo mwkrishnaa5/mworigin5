@@ -4,13 +4,15 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.config import settings
 from app.core.deps import CurrentUser, OptionalUser
 from app.core.errors import Forbidden, NotFound, ValidationError
 from app.core.utils import paginate
-from app.models import Order, OrderComplaint, OrderEvent, Product, ProductImage, Quotation, SellerWebsite, SiteCart
+from app.models import Order, OrderComplaint, OrderEvent, Product, ProductImage, ProviderWebhookEvent, Quotation, SellerWebsite, SiteCart
 from app.schemas.models import (
     HandoffItemOut,
     OrderComplaintOut,
@@ -23,6 +25,7 @@ from app.schemas.models import (
 )
 from app.services import advertising
 from app.services.commerce import checkout_from_handoff, invoice_html, place_order, public_order_out
+from app.services.provider_security import ProviderSignatureError, verify_razorpay_webhook
 from app.services.order_evidence import (
     read_complaint_evidence,
     read_complaint_upload,
@@ -325,6 +328,111 @@ def track_order(token: str, response: Response, db: Session = Depends(get_db)):
     order = _order_by_public_token(db, token)
     _no_store(response)
     return public_order_out(db, order)
+
+
+@router.post("/webhooks/razorpay")
+async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
+    """Authenticate, durably record, and idempotently reconcile Razorpay callbacks."""
+    raw_body = await request.body()
+    signature = request.headers.get("x-razorpay-signature", "")
+    event_id = request.headers.get("x-razorpay-event-id", "").strip()
+    try:
+        payload = verify_razorpay_webhook(
+            raw_body, signature, settings.razorpay_webhook_secret
+        )
+    except ProviderSignatureError as exc:
+        raise Forbidden(str(exc)) from exc
+    if not event_id or len(event_id) > 160:
+        raise ValidationError("Razorpay event ID is required")
+
+    event_type = str(payload.get("event", ""))[:100]
+    payment = (
+        (payload.get("payload") or {}).get("payment", {}).get("entity", {})
+        if isinstance(payload.get("payload"), dict) else {}
+    )
+    if not isinstance(payment, dict):
+        payment = {}
+    notes = payment.get("notes") if isinstance(payment.get("notes"), dict) else {}
+    order = None
+    order_id = str(notes.get("mworigin_order_id") or notes.get("order_id") or "")
+    order_number = str(notes.get("mworigin_order_number") or payment.get("receipt") or "")
+    if order_id:
+        order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
+    elif order_number:
+        order = db.query(Order).filter(Order.number == order_number).with_for_update().first()
+
+    safe_payload = {
+        "event": event_type,
+        "payment_id": str(payment.get("id", ""))[:100],
+        "razorpay_order_id": str(payment.get("order_id", ""))[:100],
+        "amount": payment.get("amount"),
+        "currency": str(payment.get("currency", ""))[:8],
+        "status": str(payment.get("status", ""))[:30],
+        "order_id": order.id if order else "",
+    }
+    record = ProviderWebhookEvent(
+        provider="razorpay",
+        provider_event_id=event_id,
+        event_type=event_type,
+        payload=safe_payload,
+        order_id=order.id if order else None,
+        status="received",
+    )
+    db.add(record)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return {"received": True, "duplicate": True}
+
+    if event_type not in {"payment.captured", "order.paid"}:
+        record.status = "ignored"
+        record.processed_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"received": True, "processed": False}
+
+    if not order:
+        record.status = "unmatched"
+        record.error = "No MWOrigin order mapping found"
+        db.commit()
+        return {"received": True, "processed": False, "reason": "order_not_found"}
+
+    amount = payment.get("amount")
+    currency = str(payment.get("currency", "")).upper()
+    payment_status = str(payment.get("status", "")).lower()
+    if (
+        not isinstance(amount, int)
+        or isinstance(amount, bool)
+        or amount != order.total_paise
+        or currency != "INR"
+        or payment_status not in {"captured", "authorized"}
+    ):
+        record.status = "rejected"
+        record.error = "Payment amount, currency, or capture status did not match the order"
+        db.commit()
+        return {"received": True, "processed": False, "reason": "payment_mismatch"}
+
+    if order.payment_status == "refunded":
+        record.status = "rejected"
+        record.error = "Refunded order cannot be marked paid by a late callback"
+    elif order.payment_status != "paid":
+        order.payment_status = "paid"
+        order.payment_reference = str(payment.get("id", ""))[:120]
+        db.add(
+            OrderEvent(
+                order_id=order.id,
+                event_type="payment.captured",
+                actor_role="system",
+                note="Razorpay confirmed the captured payment.",
+                meta={"provider": "razorpay", "provider_payment_id": order.payment_reference},
+            )
+        )
+        record.status = "processed"
+    else:
+        record.status = "duplicate"
+    record.processed_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"received": True, "processed": record.status == "processed"}
 
 
 @router.get("/public/orders/{token}/invoice", response_class=Response)
